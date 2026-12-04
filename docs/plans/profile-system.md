@@ -469,6 +469,16 @@ One PR per slice, tested the way `init` is: scratch repositories, and
   check is consistency with the session registry, not cryptography, and
   the plan says so.
 
+## After 0.4.0
+
+*(Owner, 2026-12-04: down the road, not part of this build.)* Once the
+feature is built, research the professional titles used in real teams and
+define barebones essential professionals under specific prebuilt profiles,
+so the catalog offers more than D6's `qa` and `designer`. It would go
+through slice 6's own research workflow, one profile at a time, and ship
+as catalog content in 0.4.1 or similar. Content that needs no schema change
+needs no new feature release.
+
 ## Brief acceptance criteria → where they're shown
 
 | Brief §12 criterion | Slice / test |
