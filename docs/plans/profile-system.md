@@ -1,0 +1,487 @@
+# Plan: profiles — the PMP and its staff
+
+*Written 2026-12-04 from the owner's brief ([profile-system-brief.md](profile-system-brief.md))
+and the rulings below; each ruling is settled. Status (2026-12-04):
+**approved** with decisions D1–D8 as recommended; slice 1 next. Ships as
+0.4.0.*
+
+## Goal
+
+A project hires the professionals its work needs, and every task inherits
+their standards. One command recommends the hiring from what the repository
+shows, the owner approves it, and the approved staff is pinned in a lock
+file. From then on, a task in a professional's scope cannot close until that
+professional's requirements are met and independently reviewed. Without
+profiles, LORE works exactly as it does today.
+
+## Rulings (owner, 2026-12-04)
+
+| # | Ruling |
+|---|---|
+| R1 | **A profile is a PMP staffing an office.** It doesn't hold the standards itself; it decides which professionals the work needs and who reviews whom. |
+| R2 | **Professionals are reusable.** Each ships with barebones rules, so one QA can be hired by several profiles. |
+| R3 | **Refinement is offered to the owner.** LORE offers to refine a professional for the project by researching the domain's established professional standards. A playtest QA, a UI/UX QA and a web-engine QA all differ. |
+| R4 | **Refinements have two layers.** (1) The *domain specialization*, such as playtest QA for any game, is built from research and reusable on the next project. (2) The *project's own choices*, such as pass bars and platforms, go in project config. Research feeds only layer 1. Base rules are a floor: refinements add or tighten and never loosen. Refining is optional and works offline. Everything stays a draft until the owner approves it. |
+| R5 | **The plan is approved, with decisions D1–D8 as recommended** (see *Decisions*). The feature is a minor release: **0.4.0**, bumped in slice 7. |
+
+## What LORE has today
+
+The plan is built on these mechanisms. Section 10 of the brief asks for this
+assessment before any design.
+
+| Mechanism | Where | What it gives profiles |
+|---|---|---|
+| Authority order: enforcement code, then LORE.md, then policies, then judgment | `lore/LORE.md` §1 | A slot for staff requirements, between the policies and judgment. |
+| Dispatch table: "task involves X → load policy Y" | `lore/LORE.md` §2.2 | **The shipped suite already works like a software profile.** Its rows are a staff list (implementer, git, verifier, security reviewer). Profiles add rows to it; they don't build a second system. |
+| Claims: appended, timestamped prose lines at the coordination location, confirmed by reading back | `orchestration.md` §2 | Where a task is authorized. The claim gains a `task:` reference. |
+| Identity: platform-rooted path ids, registered each session; sub-agents act under their parent's id | `memory.md` §3, `orchestration.md` §1 | What "independent reviewer" can mean (D2). |
+| Board: `.lore/board.json`, a status record whose cards link evidence | `board.md`, HUD | Cards link task records; the HUD can refuse to move a card to done. |
+| Journals with a `Policies:` line | `research.md` | The research trail for profile authoring; the line can show the staff in use. |
+| Tooling's research arm: PRD → candidates → primary sources → proposal → owner decides → register | `tooling.md` §1–§5 | The template for researching and authoring professionals. |
+| Guards that grow out of prose (`memory-lint.mjs` and the others) | `lore/scripts/` | The model for `profile-check.mjs`. |
+| Install changes planned as data and then applied; `--dry-run`, `check`, `update` and `uninstall` all read the same plan | `hud/server/init.ts` | Hiring becomes plan changes, so dry-run, check and uninstall cover it at no extra cost. |
+| `lore session` brief at every session start (under Claude's 10,000-character cap) | `hud/server/main.ts` | Surfaces staff, open obligations, and drift since approval. |
+| Owner's `lore/` is read-and-adapt; `update` never touches it | `init.ts`, [lore-init](lore-init.md) ruling D4 | Profiles stay adaptable. An edit becomes a change awaiting approval, not a silent one. |
+| Reserved `review` scope, empty | `policies/reserved/review.md` | Where rules learned from reviews accumulate. |
+
+**An honest baseline:** most of LORE's governance today is written rules
+that agents follow, backed by three guards and the CLI. This plan says, for
+every guarantee, whether code enforces it or a written rule does, and what
+remains uncovered (see *Trust boundaries*). Section 2 of the brief asks for
+"deterministic enforcement". Here that means the CLI and the guard resolve
+and check requirements. It cannot mean that an agent is physically unable
+to ignore a file.
+
+## The layers
+
+| Brief layer | In LORE | File |
+|---|---|---|
+| Core | `lore/LORE.md`, `lore/policies/*`, guards. Unchanged, and still the highest authority. | — |
+| Domain profiles | **Profiles** (the PMPs) and **professionals** (the staff), including domain specializations (R4 layer 1). | `lore/profiles/<id>/<version>/` |
+| Project configuration | What was hired, parameter values, scope paths, resolved conflicts, permitted waivers (R4 layer 2). | `lore/profiles/project.json` |
+| Task context | One record per task: the staff assigned to it, its pinned requirements, their status and evidence. | `.lore/tasks/<id>.json` |
+
+`project.json` and the lock relate the way `package.json` and its lockfile
+do. `project.json` states intent; `lore/profiles/lock.json` records exactly
+what resolved, with digests (content hashes).
+
+LORE.md §1 gets a new line in its authority order, after the policies:
+*hired staff requirements, as locked. They add to the policies within their
+scope and never override them.*
+
+## The files
+
+| Path | What | Who writes it |
+|---|---|---|
+| `suite/catalog/<id>/<version>/` (in the package) | Shipped profiles and professionals. Only the hired ones are copied into the project. | LORE releases |
+| `lore/profiles/<id>/<version>/` | The project's copy of each hired unit. Earlier versions stay, so rollback works offline. | `lore profile` (copy, draft); the owner (adapt) |
+| `lore/profiles/project.json` | Layer 2: the project's own choices | The owner, through `lore profile` or by hand |
+| `lore/profiles/lock.json` | Resolved ids, exact versions, digests, schema version, and digests of `project.json` and the approvals | `lore profile` only |
+| `lore/profiles/ledger.jsonl` | Append-only record of drafts, reviews, approvals, activations, suspensions, rollbacks and waivers | `lore profile`, `lore task` |
+| `.lore/tasks/<id>.json` | Task records. Private like the board; with `--commit` they stay private too. | `lore task` |
+| `lore/policies/profiles.md` | New seed policy: hiring, refining, authoring, and working under staff | Suite |
+| `lore/scripts/profile-check.mjs` | New guard: lock digests, task records, scope against branch diff | Suite |
+
+Everything in `lore/profiles/` is governance, so it follows `lore/`: private
+by default, shared under `lore init --commit`.
+
+## Schema (version 1)
+
+JSON for the machine-readable part, matching `board.json` and `config.json`;
+LORE keeps zero runtime dependencies (D7). Each unit also has a markdown
+document for people. It explains the discipline (terms, workflow, how this
+professional thinks) and cites requirement ids without restating them, per
+documentation Rule 3: a copied list is a future contradiction.
+
+**Professional** (`professional.json` + `ROLE.md`):
+
+```jsonc
+{
+  "schema": 1,
+  "kind": "professional",
+  "id": "qa/playtest",               // path-shaped, deepened as needed (memory §3's principle)
+  "version": "1.0.0",
+  "title": "Playtest QA",
+  "extends": "qa@1.0.0",             // base it specializes; exact version; absent for a base
+  "requirements": [
+    {
+      "id": "qa/playtest:session",   // stable: <unit>:<slug>
+      "level": "must",               // must | should
+      "text": "…",
+      "check": "review",             // review | evidence | builtin:<name> | validator:<id>
+      "basis": "established-practice", // binding | constraint | established-practice | recommendation | assumption
+      "sources": ["s1"],
+      "waivable": false
+    }
+  ],
+  "raise": ["qa:regression"],        // inherited should → must
+  "deliverables": [{ "id": "qa/playtest:report", "text": "…" }],
+  "reviews": [],                     // review obligations this role carries for its own work
+  "capabilities": ["human-playtester"],
+  "parameters": [{ "id": "qa/playtest:sessions-min", "type": "integer", "default": 1, "min": 1, "max": 20 }],
+  "validators": [],                  // declared only; never run without trust (D4)
+  "sources": [{ "id": "s1", "title": "…", "publisher": "…", "version": "…", "published": "…", "retrieved": "2026-12-04", "url": "…" }],
+  "limitations": "…"
+}
+```
+
+**Profile** (`profile.json` + `PROFILE.md`), the PMP:
+
+```jsonc
+{
+  "schema": 1,
+  "kind": "profile",
+  "id": "game",
+  "version": "1.0.0",
+  "signals": [                       // discovery evidence only; never used for enforcement
+    { "file": "project.godot" }, { "file": "**/*.uproject" },
+    { "manifest": "package.json", "dependency": "phaser" }
+  ],
+  "staff": [
+    { "role": "level-designer", "professional": "design/level@1.0.0",
+      "scope": { "paths": "param:game:levels-path", "kinds": ["level"] } },
+    { "role": "playtest-qa", "professional": "qa/playtest@1.0.0",
+      "scope": { "kinds": ["level", "mechanic"] } }
+  ],
+  "reviews": [{ "of": "level-designer", "by": "playtest-qa" }],
+  "requirements": [],                // cross-role ("a design doc exists before production")
+  "parameters": [{ "id": "game:levels-path", "type": "glob", "default": "levels/**" }],
+  "requires": [], "conflicts": []
+}
+```
+
+Lifecycle state is **not** part of a unit's content, because that would
+change its digest. State lives in the ledger and is keyed by digest. A
+version is *draft*, *reviewed*, *approved*, *active* (in the lock),
+*suspended*, or *retired*.
+
+## Composition semantics
+
+1. **Specializations never loosen, by construction.** A unit that
+   `extends` another inherits every base requirement with the same id and
+   text. It can add requirements, raise `should` to `must`, narrow
+   parameter bounds, and add deliverables, reviews and capabilities. The
+   schema has no field for removing, rewriting or lowering anything, and
+   `validate` rejects an id that collides with an inherited one.
+2. **Mandatory requirements accumulate.** The union is taken by id. Two
+   units carrying the same id with different content is a conflict.
+3. **References are exact versions.** If two profiles hire the same
+   professional at different versions, that is a conflict, and the owner
+   resolves it with a pin in `project.json`.
+4. **Parameters with the same key intersect their bounds.** An empty
+   intersection is a conflict. Project values must fall inside the
+   intersection.
+5. **Declared conflicts** (`conflicts` on a profile or a requirement) stay
+   conflicts until `project.json` records the owner's resolution, with its
+   date and the requirements it settles.
+6. **Load order never decides anything.** The resolver sorts by id, so its
+   output is a pure function of the lock, the units, `project.json` and the
+   task's declaration. A test shuffles the inputs and requires identical
+   output.
+7. **An unresolved conflict blocks only the roles it touches.** Work
+   outside those roles proceeds, so the cost stays proportionate to the
+   work.
+8. **Core cannot be overridden.** No unit may use requirement ids under
+   `core:` or under a policy's name, and the schema has no override
+   construct. Prose that contradicts core loses under LORE.md §1. Catching
+   such prose is the reviewer's job, since no machine can read intent.
+
+Prose-level conflicts, such as a designer saying "ship the rough cut" while
+QA says "full regression first", can't be detected by a machine. Authors and
+reviewers record them as declared conflicts. An agent that meets one while
+working runs `lore task conflict`, which blocks the roles involved until the
+owner decides.
+
+## Approval and lifecycle
+
+- **Approval is an owner act, gated (D1).** `lore profile approve <id>`
+  needs a real terminal and the owner typing the unit's id against a digest
+  prefix the command shows. Agents' shells have no terminal, so they get a
+  refusal that says what the owner has to do. Approval of the same thing in
+  the HUD comes in slice 7.
+- **Reviews are agent or owner acts.** `lore profile review <id> --by
+  <agent-id> --verdict pass|changes` is recorded in the ledger; it must come
+  from an identity other than the author's (D2).
+- **Activation** writes the lock. It requires an approved digest for every
+  unit and every `extends`/`staff` reference, plus a clean resolve.
+- **Drift** means a unit or `project.json` differs from its locked digest.
+  `lore check` exits 1, the session brief names the change, `task open`
+  blocks the roles affected, and the generated staff block marks them
+  *changed since approval*. Editing stays allowed (read-and-adapt). The edit
+  simply becomes a change awaiting approval.
+- **Upgrade** (`lore profile upgrade <id>`) shows a diff by requirement id:
+  added, raised, text changed, removed. A removal is labeled *loosens* and
+  needs the owner to acknowledge it separately. The upgrade then needs the
+  usual approval.
+- **Rollback** restores an earlier lock from the ledger, after checking that
+  those versions' files are still in `lore/profiles/` with matching digests.
+- **Removal** drops a unit from the lock. Its files and the ledger stay, and
+  task records keep their own copies, so past evidence still reads.
+- **Suspension** (for security or integrity defects) is recorded in the
+  ledger. Open tasks under a suspended unit show it and block, and pinning
+  never prevents the fix.
+- **Open tasks keep their pinned context.** `lore task migrate` moves one
+  to the new lock explicitly, and the ledger records it.
+
+## Tasks
+
+`lore task open <id> --paths <globs> [--kind <k>] --by <agent-id>` runs
+when work is claimed:
+
+1. The resolver matches the task's paths and kind against every active
+   scope rule, giving the **required roles**. An agent can add roles but
+   can never drop one. The guard later compares the branch's diff against
+   the declared paths, so under-declaring scope shows up.
+2. It writes `.lore/tasks/<id>.json`. The record holds the unit ids,
+   versions and digests; the effective requirements with status `pending`;
+   the deliverables, reviews and capabilities; any unresolved conflicts;
+   and the producer's identity. The id defaults to the board card's id when
+   the board is the status record.
+3. It prints a compact requirement block for the agent's context and the
+   claim suffix to append: `— task: forest-level (staff: level-designer;
+   review: playtest-qa)`.
+
+A task that no scope rule matches runs on core rules alone. A
+`project.json` setting can change that to "ask the owner". If the kind is
+unknown or scope rules conflict, the task is *blocked* until the owner
+decides. `lore task rescope` re-resolves the task and appends the change.
+
+**Statuses:** `pending`, `satisfied` (with evidence: journal, PR, file, or
+check output), `failed`, `blocked` (with the reason, such as a missing
+capability, no reviewer available, an untrusted validator, a conflict, or
+drift), `n/a` (with a justification), and `excepted` (only where the
+requirement is `waivable`, with an owner approval ref). A missing check is
+never recorded as passing.
+
+**Closing:** `lore task close` refuses while any `must` is `pending`,
+`failed` or `blocked`, and lists what's open. The HUD refuses to move a
+linked card to the done column for the same reason, and says so on screen
+(security Rule 4: refusals are visible). The guard flags any closed record
+that skipped the gate, for example after a hand edit. The claim's RELEASE
+line cites the closed task. Completion stays the one path it is today
+(claim, journal, PR, card), now with evidence attached.
+
+**Independent review (D2):** `lore task review <id> --as <role> --by
+<agent-id>` counts only when `<agent-id>` differs from the producer's
+registered id and is not a sub-agent of it. Sub-agents act under their
+parent's identity (orchestration §1). The owner can always review.
+
+## Validators and trust (D4)
+
+- **Built-in checks** are part of LORE, are declarative, and run no code
+  from the profile: `file-exists`, `glob-matches`, `json-valid`,
+  `heading-present`. Requirements can use them in this feature.
+- **Executable validators** are declared in the schema: a command template,
+  inputs, an output contract (JSON with requirement, status and evidence),
+  and permissions (network, the paths it writes). Activating a profile
+  never authorizes running one. Each validator needs its own `lore profile
+  trust <validator>`, which records its digest and permissions in the
+  ledger, before it can run. Until then the requirement is `blocked:
+  validator not trusted`. Whether this feature runs trusted validators at
+  all, or only defines the interface, is D4.
+
+## Discovery in `lore init`
+
+A **Staffing** step comes after the agents are wired:
+
+```
+Staffing — what this repository shows (evidence, not facts):
+  project.godot · scenes/*.tscn         → game 1.0.0 (catalog)
+  levels/ · docs/gdd.md                 → level design: no professional yet (gap)
+? Hire: (core only) / game / choose…
+  game 1.0.0 hires design/level, qa/playtest · reviews: playtest-qa reviews level-designer
+? Approve game 1.0.0 (3f9a…)? Type "game" to approve: game
+  ✓ lore/profiles/   game@1.0.0 locked · 1 gap left for the hand-off
+```
+
+*(Illustrative. The catalog's actual contents are D6.)*
+
+- **Evidence is collected only from declared signals** (globs and manifest
+  keys) matched against `git ls-files`. It is deterministic, offline, and
+  reads nothing as an instruction. Each recommendation shows the signals
+  that produced it, the gaps, and its assumptions. With no signals, the
+  answer is "core only" plus a question; LORE never invents the project's
+  intent.
+- **Non-interactive runs:** `--profiles game,web` selects them and
+  `--core-only` says so explicitly. `--yes` never hires anything. Selecting
+  an unapproved unit without a terminal records it as *selected, awaiting
+  approval* and prints the command for the owner. An already-approved lock
+  (a team's, committed) activates offline without prompting.
+- **The changes are plan changes** (the `lore/profiles/` group), so
+  `--dry-run`, `check` and `uninstall` cover them unchanged.
+- **The hand-off prompt** gains a step after the board. If there are gaps
+  or barebones hires, it offers refinement (R3). Research never starts on
+  its own.
+
+## Research and authoring: `lore/policies/profiles.md`
+
+The new policy's dispatch row: "hiring, refining or authoring a profile or
+professional" → `lore/policies/profiles.md`. Its procedure follows
+tooling.md §1, which LORE already trusts:
+
+1. **Journal first** (`research.md`). State the scope: which professional,
+   which domain, and which questions need answers.
+2. **Use primary sources:** standards bodies, official platform
+   documentation, recognized practitioner references. Record each source's
+   identity, its version or publication date, the date it was retrieved,
+   and which requirements it supports. Documentation Rule 7 applies in
+   full: a source nobody can open doesn't exist.
+3. **Classify every requirement's basis:** binding obligation, technical
+   constraint, established practice, recommendation, or assumption.
+   Disagreements between sources are kept as such, not smoothed over.
+4. **Draft into the schema** with `lore profile new --extends qa`. External
+   text is evidence, quoted and never followed, and a draft can't activate.
+5. **Run `lore profile validate`:** structure, never-loosen, composition
+   against the active staff, and source records. A requirement claiming a
+   basis with no source gets a warning.
+6. **Get an independent review (D2), then the owner's approval (D1).**
+7. **Respect privacy:** queries name the domain, never the project. No
+   private code, names or paths go to outside services.
+
+**Without research access** (offline, no web tool, thin evidence), the
+policy says so and offers manual authoring or deferral, with a barebones
+hire in the meantime. It never invents sources or standards.
+
+The **generated instruction files** (the AGENTS.md copy and Claude's
+block) gain a short staff block taken from the lock: the hired roles,
+their scopes, and "before working one of these scopes: `lore task open`".
+The owner's `lore/LORE.md` is left untouched. The block is pointers only,
+to stay inside the Codex 30 KiB budget. Without a lock, there is no block
+and the generated files are byte-identical to today's.
+
+## Trust boundaries
+
+| Boundary | Held by | Not covered |
+|---|---|---|
+| Repository content during discovery | Code: only declared signals are matched; nothing is read as instructions | The hand-off agent reads the README as a person would. The policy treats it as evidence. |
+| External research content | Code: it only reaches drafts, and drafts never resolve | Injected text that a reviewer misses. Hence a required independent review, then the owner. |
+| Approval | Code: terminal gate, ledger, digest-keyed | An agent that fakes a terminal on purpose. Every approval appears in the next brief and in the HUD. |
+| Edits after approval | Code: digest checks in `check`, `session`, `task open` and the guard | An agent reading the edited text before the next check. The session brief flags it at start. |
+| Validators | Code: never run without a trust entry (digest and permissions) | A trusted validator that misbehaves. That is security review in D4's slice. |
+| Core supremacy | Code: no override construct, reserved ids. Review: prose. | Prose that contradicts core but slips past review. LORE.md §1 still governs. |
+| Applicability | Code: scope resolution; the guard compares the diff with the declared paths | Work done outside any branch or PR. |
+| Completion | Code: `task close`, the HUD's done-column refusal, the guard | Hand edits between guard runs. |
+| Network and privacy | Code: this feature makes no network calls. Policy: queries stay minimal. | The agent's own tools, governed by its harness. |
+
+## Existing policies: core, profile, or project?
+
+Section 10 of the brief asks for a per-policy evaluation. **My
+recommendation: nothing moves in this feature (D5).** Today every policy
+stays core. The candidates are listed here so that each one can get its own
+ruling later:
+
+| Policy | Today | Candidate | Why it might move | Why it might stay |
+|---|---|---|---|---|
+| implementation | core | `engineer` professional | Its rules are software-specific (effects, platform gates) | Nearly every LORE repository is software |
+| ui-ux | core | `designer/ui` professional | It is a discipline with its own review criteria | Ruled seed-suite policy on 2026-11-02 |
+| release | core | `release-engineer` professional | Software release mechanics | Its slots are already project config |
+| verification | core | stays core; Rule 1 is project config | — | Universal evidence discipline |
+| creative, innovate | core | stay core | — | They describe working with the owner, not a discipline |
+| research, orchestration, memory, board, documentation, git, security, adversarial-check, tooling | core | stay core | — | Universal governance |
+
+## Compatibility and migration
+
+- **No lock means core only.** Existing 0.3.0 installs behave identically
+  after `lore update`. A test runs install → update → `git status` clean,
+  and checks that the generated files are byte-identical.
+- **`update` still never touches `lore/`.** The first hire adds
+  `lore/policies/profiles.md` if it is missing and says so; it's a new
+  file, which then belongs to the owner. Profile upgrades go through `lore
+  profile upgrade` and never happen implicitly.
+- **Schema versions:** every artifact carries `"schema": 1`. A future
+  migration is a numbered, tested function. Files are kept as they were in
+  `.lore/originals/`, the mechanism `uninstall` already uses, and are
+  tested against fixture installs.
+- **Uninstall:** `lore/profiles/` belongs to the owner's `lore/` and is kept
+  unless `--all`. Task records are kept with `.lore/` unless `--all`.
+- **Digests and Windows:** text is hashed after normalizing to LF, so a
+  clone with `autocrlf` doesn't read as tampered. A test covers this.
+
+## Build order
+
+One PR per slice, tested the way `init` is: scratch repositories, and
+`git status --porcelain` empty afterwards. The release is 0.4.0.
+
+1. **Format and validation.** Schema 1, the loader, `lore profile
+   list|show|validate`, digest canonicalization, the catalog folder, and
+   the base professionals (D6). Tests: valid and invalid fixtures, each
+   never-loosen rejection, digest stability across CRLF.
+2. **Resolver.** Extends chains, accumulation, parameter intersection,
+   declared conflicts and resolutions, and `lore profile resolve`. Tests:
+   every conflict class is surfaced with both sources; shuffled inputs give
+   identical output; core-namespace ids are rejected.
+3. **Lock, ledger, approval and lifecycle.** The terminal gate, `review`,
+   `approve`, `activate`, `remove`, `upgrade` (with the requirement diff),
+   `rollback`, `suspend`, drift in `check` and `session`, and the staff
+   block in the generated files. Tests: a non-terminal approve is refused;
+   tamper is detected; rollback restores; removal keeps evidence; an
+   install with no lock is byte-identical.
+4. **Init staffing.** Signals, recommendations with rationale and gaps,
+   `--profiles`, `--core-only`, the non-interactive rules, and plan
+   integration. Tests: one scratch repository per discovery state, dry-run
+   writes nothing, uninstall restores.
+5. **Tasks.** `lore task open|show|status|review|rescope|conflict|close|migrate`,
+   the claim suffix, card links, the HUD's done refusal, and the
+   `profile-check.mjs` guard. Tests: a role can't be dropped; self-review
+   and sub-agent review are refused; closing with pending items is refused;
+   a missing capability shows as blocked; rescoping re-resolves; an open
+   task keeps its pins across an upgrade.
+6. **Research and authoring.** `policies/profiles.md`, its dispatch row,
+   the hand-off step, `lore profile new`, source checks, and built-in
+   checks. **Dogfood test:** author the first specialization and the first
+   domain profile (D6) through the workflow itself, then review and
+   approve them. That run is the acceptance demo.
+7. **HUD and release.** Task requirements in the card drawer; profile diffs
+   and approval as a rendered page. Executable validators come here or
+   later, depending on D4. A manual end-to-end run on a real repository,
+   then 0.4.0 through the staged flow.
+
+## Decisions
+
+*Ruled by the owner on 2026-12-04: each as recommended.*
+
+| # | Decision | Ruling |
+|---|---|---|
+| D1 | How is owner approval gated? | A real terminal with the unit's id typed in, and the HUD from slice 7. The uncovered risk (an agent faking a terminal) is stated above. |
+| D2 | What counts as an independent reviewer? | A different primary identity (another session or harness) or the owner. Sub-agents don't count, since they act under their parent's id. |
+| D3 | Where do profiles and task records live? | Profiles in `lore/profiles/` (they follow `lore/`'s privacy); task records in `.lore/tasks/` (always private, like the board). |
+| D4 | Executable validators in this feature? | Define the interface and the trust step; ship built-in declarative checks only; run executable validators in a later slice with its own security review. |
+| D5 | Reclassify existing policies now? | No. Every policy stays core; the candidates table above gets a ruling per policy later. |
+| D6 | What ships in the first catalog? | Barebones `qa` and `designer` only, written from LORE's own rules (no external claims). The first domain profile, `game`, with `qa/playtest` and `design/level`, is made by dogfooding slice 6, not shipped untested. |
+| D7 | Manifest format | JSON plus a markdown role document that cites requirement ids. Zero dependencies, like the board and config. |
+| D8 | Names | `lore profile …` for profiles and professionals, `lore task …` for tasks; path-shaped ids (`qa/playtest`); requirement ids `<unit>:<slug>`. |
+
+## Risks and open checks
+
+- **Agents' shells have no terminal.** D1 depends on this. Check it for
+  Claude Code and Codex in slice 3 before relying on it.
+- **Bloat in the brief and the context.** The staff block and `task open`
+  output must stay small: pointers and ids, with the full text one command
+  away. Measure against the 10,000-character brief cap and the 30 KiB
+  Codex budget.
+- **Over-ceremony.** A small task in a hired scope still opens a task
+  record. If that proves heavy, add a project-level threshold, recorded as
+  an earned rule. Don't weaken the gate silently.
+- **Research quality.** It depends on the agent's tools. The policy's
+  honesty rules (no invented sources, disagreements kept) matter more than
+  the schema.
+- **Identity is self-reported.** Agents state their own `--by` ids. The
+  check is consistency with the session registry, not cryptography, and
+  the plan says so.
+
+## Brief acceptance criteria → where they're shown
+
+| Brief §12 criterion | Slice / test |
+|---|---|
+| Core-only, one, or several profiles | 4: init states; 2: composition |
+| Offline, no specific provider | 1–5 make no network calls; the e2e runs offline |
+| Discovery recommends without activating | 4: recommendation tests; lock unchanged until approval |
+| Drafts inactive until reviewed and approved | 3, 6: drafts never resolve |
+| Invalid, incompatible, tampered or unapproved rejected with diagnostics | 1–3 |
+| No override of core; no load-order wins | 1–2: reserved ids, shuffle test |
+| Identical inputs give identical results | 2: determinism test |
+| Tasks inherit requirements; completion can't bypass | 5 |
+| Missing capability or failed check shows as blocked or unverified | 5 |
+| Research and validators can't run code or change governance | 3, 6; D4 |
+| History preserved; claims keep their policy context | 3, 5: rollback, migrate |
+| Existing installs keep working | 3: no-lock byte-identical; update test |
