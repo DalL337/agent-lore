@@ -8,7 +8,7 @@
 //   lore uninstall  [--repo <path>] [--dry-run] [--all [--yes]]
 //   lore connect    [claude|codex] [--repo <path>]
 //   lore memory     seed|check <memory-dir> [--repo <path>]
-//   lore profile    list|show <id>[@<version>]|validate [<id>…] [--repo <path>]
+//   lore profile    list|show <id>[@<version>]|validate [<id>…]|resolve [--json] [--repo <path>]
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
 //   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground]
 //   lore hud status [--repo <path>] [--data <dir>]
@@ -21,7 +21,9 @@
 // `lore sync` regenerates what it generated after lore/LORE.md changes;
 // `lore check` reports drift and exits 1; `lore connect` wires another agent.
 // `lore profile` reads profiles and professionals from LORE's catalog and
-// lore/profiles/ (hud/server/profiles/); `validate` exits 1 on an error.
+// lore/profiles/ (hud/server/profiles/); `validate` exits 1 on an error, and
+// `resolve` (what lore/profiles/project.json's hires add up to) when it doesn't
+// resolve cleanly.
 // `lore session` is what the agents' hooks run: it keeps those files current,
 // starts the HUD, and prints the brief.
 // `lore hud` runs the HUD in the background (one per repository) and opens
@@ -521,14 +523,15 @@ async function memory() {
 }
 
 /**
- * `lore profile list|show|validate`: the profiles and professionals this
- * repository can see, in LORE's catalog and its own lore/profiles/. Read
- * only: nothing is hired, approved or written here.
+ * `lore profile list|show|validate|resolve`: the profiles and professionals
+ * this repository can see, in LORE's catalog and its own lore/profiles/, and
+ * what the ones project.json hires add up to. Read only: nothing is hired,
+ * approved or written here.
  */
 async function profile() {
   const server = await loadServer();
   const [action = 'list', ...names] = positionals;
-  if (!['list', 'show', 'validate'].includes(action)) fail(`unknown profile command "${action}": use list, show <id>, or validate [<id>…]`);
+  if (!['list', 'show', 'validate', 'resolve'].includes(action)) fail(`unknown profile command "${action}": use list, show <id>, validate [<id>…], or resolve`);
   let set;
   try {
     set = server.loadRepoUnits({ repo: target().repo, catalogDir: path.join(root, 'suite', 'catalog'), suiteDir });
@@ -540,6 +543,17 @@ async function profile() {
   if (action === 'show') {
     if (names.length !== 1) fail('usage: lore profile show <id>[@<version>]');
     for (const line of server.describeUnit(find(names[0]), set)) console.log(line);
+    return;
+  }
+  if (action === 'resolve') {
+    const project = server.readProject(set.projectDir, set.labels.project, set.reserved);
+    const resolution = server.resolveProfiles(set, project);
+    if (flag('--json')) console.log(JSON.stringify(resolution, null, 2));
+    else {
+      console.log(`LORE ${version} · profile resolve · ${nameOf(server, set.root)}`);
+      for (const line of server.describeResolution(resolution, project.exists).lines) console.log(line);
+    }
+    if (!resolution.clean) process.exit(1);
     return;
   }
   console.log(`LORE ${version} · profile ${action} · ${nameOf(server, set.root)}`);
@@ -746,6 +760,7 @@ const USAGE = `lore ${version}
   lore connect    wire an agent: lore connect claude · lore connect codex (alone: which are wired)
   lore memory     lore memory seed <dir>: shape Claude Code's memory folder as LORE's hub (check: verify it)
   lore profile    the profiles and professionals here and in LORE's catalog: list · show <id> · validate (exit 1 on an error)
+                  · resolve [--json]: what lore/profiles/project.json hires adds up to (exit 1 unless it resolves cleanly)
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
   lore hud status say whether this repository's HUD is running, and where

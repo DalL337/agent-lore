@@ -1,9 +1,9 @@
 # Plan: profiles — the PMP and its staff
 
 *Written 2026-12-04 from the owner's brief ([profile-system-brief.md](profile-system-brief.md))
-and the rulings below; each ruling is settled. Status (2026-12-04):
-**approved** with decisions D1–D8 as recommended; slice 1 next. Ships as
-0.4.0.*
+and the rulings below; each ruling is settled. Status (2026-12-06):
+**approved** with decisions D1–D8 as recommended; slice 1 merged (#18),
+slice 2 built. Ships as 0.4.0.*
 
 ## Goal
 
@@ -542,6 +542,57 @@ needs no new feature release.
 > - **D6 as built:** `qa@1.0.0` and `designer@1.0.0` in `suite/catalog/`.
 >   Each requirement cites LORE's own policies by repository path; nothing
 >   cites an outside source.
+
+> **Addendum (2026-12-06, slice 2: resolver).** Built on branch
+> `feat/profile-resolver`. These choices go beyond the plan above and don't
+> change any decision:
+>
+> - **`project.json`, schema 1:** `profiles` (exact versions, one per id),
+>   `pins` (unit id → version), `parameters` (id → value) and
+>   `resolutions` (`{ between, decided, decision, settles }`). It's read as
+>   strictly as a unit: unknown fields, a key written twice and invisible
+>   characters are refused. Waivers and the setting for tasks no scope
+>   matches come with tasks (slice 5).
+> - **A project hires profiles, never professionals directly** (owner
+>   ruling, 2026-12-06). Roles and scopes come from a profile's staff, and
+>   `project.json` has no staff list of its own. Even a one-role profile is
+>   a unit, so its staffing goes through the trail a settings file would
+>   skip: research and sources (slice 6), independent review, the owner's
+>   approval, and the ledger (slice 3). The "scope paths" the files table
+>   puts in `project.json` are a profile's `param:` scopes, which the
+>   project sets.
+> - **Roles keep their profile:** `<profile>@<version>#<role>`. Two
+>   profiles can each have a `qa` role. Each applies its own professional
+>   to its own scope, and requirements accumulate by id across them.
+> - **Versions.** A unit named at two versions anywhere in what's hired
+>   (through `profiles`, `requires`, `staff` or `extends`) is a version
+>   conflict. That also covers semantics 2: ids are namespaced by unit, so
+>   the same id with different content can only come from two versions of
+>   its unit. A pin has to choose one of the versions the hired profiles
+>   name. It redirects `profiles`, `requires` and `staff`, never
+>   `extends`, since a specialization was approved against its exact base.
+>   A conflict a pin settles stays listed, with both sources.
+> - **Parameters.** The project has one value per id. Each staffed
+>   professional contributes the declaration as its chain narrows it, and
+>   the bounds intersect. An empty intersection, or types that differ, is a
+>   conflict `project.json` can't settle. When the hired units' defaults
+>   differ there is no default, and the project sets a value: load order
+>   never picks one.
+> - **Declared conflicts** count only when both ends are in what's hired.
+>   The owner's decision in `resolutions` settles one without removing any
+>   requirement: it travels with the requirements it `settles`, for tasks
+>   to carry.
+> - **Blocking (semantics 7).** Each open conflict lists the roles it
+>   touches, and a parameter without a value blocks the roles that carry
+>   it. `lore profile resolve` exits 1 unless the composition resolves
+>   cleanly, which activation (slice 3) will require.
+> - **Core-namespace ids are rejected** in `project.json` (pins,
+>   parameters, resolutions) and as either end of a unit's declared
+>   conflict: core always wins, so nothing is in conflict with it.
+> - **Output.** `lore profile resolve` prints the roles, parameters, and
+>   conflicts with their sources and remedies. `--json` prints the
+>   resolution itself, which lists every unit it read with its digest, for
+>   slice 3's lock.
 
 ## Brief acceptance criteria → where they're shown
 

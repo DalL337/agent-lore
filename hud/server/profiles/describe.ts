@@ -4,6 +4,7 @@
 import { shortDigest } from './digest.ts';
 import { DOCS, errorsIn, ok, type Issue, type Parameter, type Unit, type UnitSet } from './schema.ts';
 import { ancestry } from './units.ts';
+import type { Resolution } from './resolve.ts';
 
 export interface Labels {
   catalog: string;
@@ -131,6 +132,93 @@ export function describeUnit(unit: Unit, set: UnitSet): string[] {
     for (const i of unit.issues) lines.push(issueLine(i, '  '));
   }
   return lines;
+}
+
+/** A role as people read it: its name, and the profile that staffs it when that's needed to tell two apart. */
+function roleName(key: string, all: Resolution['roles']): string {
+  const role = all.find((r) => r.key === key);
+  if (!role) return key;
+  return all.filter((r) => r.role === role.role).length > 1 ? `${role.role} (${role.profile})` : role.role;
+}
+
+/**
+ * `lore profile resolve`: what the hired profiles add up to, the conflicts
+ * with both sides of each, and whether it resolves cleanly. Failed when it
+ * doesn't: an open conflict, a parameter without a value, or an error.
+ */
+export function describeResolution(res: Resolution, exists: boolean): { lines: string[]; failed: boolean } {
+  if (!exists) return { lines: [`No ${res.project.where}: nothing is hired, so work runs on LORE's core rules alone.`], failed: false };
+  const lines: string[] = [];
+  const required = res.profiles.filter((p) => !res.hired.includes(p.ref));
+  lines.push(`Hired in ${res.project.where}: ${res.hired.join(', ') || 'nothing'}`);
+  for (const p of required) lines.push(`  ${p.ref}, required by ${[...new Set(p.via.map((v) => v.by))].join(', ')}`);
+
+  if (res.roles.length) {
+    lines.push('', `Roles (${res.roles.length})`);
+    for (const r of res.roles) {
+      lines.push(`  ${roleName(r.key, res.roles)} · ${r.chain.join(' → ')} · staffed by ${r.profile}`);
+      const scope = [...(r.scope.paths.length ? [`paths ${r.scope.paths.join(', ')}`] : []), ...(r.scope.kinds.length ? [`kinds ${r.scope.kinds.join(', ')}`] : [])];
+      const rows: string[][] = [['scope', scope.join(' · ') || 'none']];
+      for (const level of ['must', 'should'] as const) {
+        const ids = r.requirements.filter((q) => q.level === level).map((q) => `${q.id}${q.raisedBy ? ' (raised)' : ''}`);
+        if (ids.length) rows.push([level, ids.join(', ')]);
+      }
+      if (r.deliverables.length) rows.push(['delivers', r.deliverables.map((d) => d.id).join(', ')]);
+      if (r.capabilities.length) rows.push(['needs', r.capabilities.join(', ')]);
+      if (r.reviewedBy.length) rows.push(['reviewed by', r.reviewedBy.map((k) => roleName(k, res.roles)).join(', ')]);
+      if (r.blocked.length) rows.push(['blocked', r.blocked.join(', ')]);
+      lines.push(...table(rows, '      '));
+    }
+  }
+  for (const p of res.profiles.filter((x) => x.requirements.length)) {
+    lines.push('', `Across ${p.ref}'s roles: ${p.requirements.map((q) => `${q.level} ${q.id}`).join(', ')}`);
+  }
+  const ruled = res.requirements.filter((q) => q.decisions.length);
+  if (ruled.length) {
+    lines.push('', "The owner's decisions, which travel with these requirements");
+    for (const q of ruled) for (const d of q.decisions) lines.push(`  ${q.id}: ${d.decision} (${d.decided})`);
+  }
+
+  if (res.parameters.length) {
+    lines.push('', 'Parameters');
+    const rows = res.parameters.map((p) => {
+      const value = p.set === null ? `no value: ${p.needs ?? 'see the problems below'}` : `${JSON.stringify(p.value)} (${p.set === 'project' ? 'project.json' : 'default'})`;
+      return [p.id, bounds({ ...p, default: undefined }), value];
+    });
+    lines.push(...table(rows));
+  }
+
+  const open = res.conflicts.filter((c) => !c.settled);
+  if (res.conflicts.length) {
+    lines.push('', `Conflicts (${open.length} open, ${res.conflicts.length - open.length} settled)`);
+    for (const c of res.conflicts) {
+      lines.push(`  ${c.settled ? '✓' : '✗'} ${c.id}: ${c.summary}`);
+      for (const s of c.sources) lines.push(`      ${s.from}: ${s.says}`);
+      if (c.settled) lines.push(`      settled: ${c.settled}`);
+      else {
+        if (c.roles.length) lines.push(`      blocks ${c.roles.map((k) => roleName(k, res.roles)).join(', ')}`);
+        if (c.remedy) lines.push(`      → ${c.remedy}`);
+      }
+    }
+  }
+
+  if (res.problems.length) {
+    lines.push('', 'Problems');
+    for (const p of res.problems) lines.push(issueLine({ ...p, at: p.at ? `${res.project.where}: ${p.at}` : res.project.where }, '  '));
+  }
+
+  const errors = res.problems.filter((p) => p.level === 'error').length;
+  const unset = res.parameters.filter((p) => p.set === null && !res.conflicts.some((c) => c.id === `parameter:${p.id}`)).length;
+  lines.push('');
+  if (res.clean) {
+    const carried = [...res.roles.flatMap((r) => r.requirements), ...res.profiles.flatMap((p) => p.requirements)];
+    const must = new Set(carried.filter((q) => q.level === 'must').map((q) => q.id));
+    lines.push(`Resolves cleanly: ${count(res.roles.length, 'role')}, ${count(new Set(res.requirements.map((q) => q.id)).size, 'requirement')} (${must.size} must), ${count(res.parameters.length, 'parameter')}.`);
+  } else {
+    const parts = [...(open.length ? [count(open.length, 'open conflict')] : []), ...(unset ? [count(unset, 'parameter') + ' without a value'] : []), ...(errors ? [count(errors, 'error')] : [])];
+    lines.push(`Doesn't resolve cleanly: ${parts.join(', ')}. The roles they block can't take work until the owner settles them.`);
+  }
+  return { lines, failed: !res.clean };
 }
 
 /**

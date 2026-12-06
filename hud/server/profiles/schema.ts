@@ -39,13 +39,13 @@ export const UNIT_ID = new RegExp(`^${ID}$`);
 export const VERSION = new RegExp(`^${SEMVER}$`);
 export const REF = new RegExp(`^(${ID})@(${SEMVER})$`);
 export const ITEM_ID = new RegExp(`^(${ID}):(${SEGMENT})$`);
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const URL_FORM = /^https?:\/\/\S+$/;
 
 export const SAY_SLUG = 'a name: lowercase letters, digits and single hyphens, starting with a letter';
-const SAY_ID = 'an id: names joined by /, like qa or qa/playtest';
-const SAY_REF = 'an exact version, like qa@1.0.0';
-const SAY_ITEM = 'an item id, <unit id>:<name>, like qa:evidence';
+export const SAY_ID = 'an id: names joined by /, like qa or qa/playtest';
+export const SAY_REF = 'an exact version, like qa@1.0.0';
+export const SAY_ITEM = 'an item id, <unit id>:<name>, like qa:evidence';
 
 // ── The shapes ──────────────────────────────────────────────────────
 
@@ -223,7 +223,7 @@ export const at = (item: object) => located.get(item) ?? '';
 /** Field names that ask to loosen something, which schema 1 has no way to say. */
 const LOOSENING = new Set(['remove', 'removes', 'override', 'overrides', 'replace', 'replaces', 'lower', 'drop', 'disable', 'exclude', 'waive', 'unset']);
 
-function reader(issues: Issue[]) {
+export function reader(issues: Issue[]) {
   let errors = 0;
   const r = {
     errors: () => errors,
@@ -305,8 +305,8 @@ function reader(issues: Issue[]) {
   return r;
 }
 
-type Reader = ReturnType<typeof reader>;
-const anyText = (value: unknown) => typeof value === 'string' && value.trim() !== '';
+export type Reader = ReturnType<typeof reader>;
+export const anyText = (value: unknown) => typeof value === 'string' && value.trim() !== '';
 
 /** A path inside the repository, written portably: relative, forward slashes, never climbing out. */
 export function repoPath(value: string): boolean {
@@ -616,6 +616,13 @@ export function checkManifest(raw: unknown, unit: Unit, reserved: Set<string>): 
     for (const ref of requires) if (ref.split('@')[0] === unit.id) r.error('requires', `${ref} is this profile`);
     const conflicts = r.list(o, 'conflicts', '', (v, w) => conflict(r, v, w));
     manifest = { kind, ...base, signals, staff, reviews, requires, conflicts };
+  }
+
+  // Core always wins (LORE.md §1), so nothing is in conflict with it: a declared conflict would ask the owner to settle it.
+  const declared = [...manifest.requirements.flatMap((q) => q.conflicts), ...(manifest.kind === 'profile' ? manifest.conflicts : [])];
+  for (const c of declared) {
+    const first = c.with.split(/[/:]/)[0];
+    if (reserved.has(first)) r.error(field(at(c), 'with'), `"${c.with}" is core governance or a policy: a unit can't declare a conflict with it, since core always wins (LORE.md §1)`);
   }
 
   // One id space per unit.

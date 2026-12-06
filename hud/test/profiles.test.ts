@@ -8,49 +8,15 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { describeList, describeUnit, describeValidation } from '../server/profiles/describe.ts';
 import { canonicalJson, digestFiles, duplicateKeys, normalizeText } from '../server/profiles/digest.ts';
 import { ok, type Unit, type UnitSet } from '../server/profiles/schema.ts';
-import { loadRepoUnits, loadUnits, lookup, policyNames } from '../server/profiles/units.ts';
+import { loadRepoUnits, loadUnits, lookup } from '../server/profiles/units.ts';
 import { cleanup, emptyRepo } from './helpers.ts';
+import { CATALOG, RESERVED, SUITE, units, type Json, type Spec } from './profile-fixtures.ts';
 
 after(cleanup);
-
-const CATALOG = fileURLToPath(new URL('../../suite/catalog', import.meta.url));
-const SUITE = fileURLToPath(new URL('../../suite/lore', import.meta.url));
-const RESERVED = policyNames(path.join(SUITE, 'policies'));
-
-type Json = Record<string, unknown>;
-interface Spec {
-  manifest: Json | string;
-  /** The document; null leaves it out. Defaults to a short one. */
-  doc?: string | null;
-  /** Other files to put in the unit's folder. */
-  extra?: Record<string, string>;
-  /** Which manifest file to write, when not the manifest's own kind. */
-  file?: 'professional' | 'profile';
-}
-
-/** A folder of units: each key is <id>/<version>, or any path for a file of its own. */
-async function units(specs: Record<string, Spec>, files: Record<string, string> = {}): Promise<string> {
-  const dir = await emptyRepo();
-  for (const [where, spec] of Object.entries(specs)) {
-    const folder = path.join(dir, where);
-    await mkdir(folder, { recursive: true });
-    const kind = spec.file ?? (typeof spec.manifest === 'string' ? 'professional' : (spec.manifest.kind as string));
-    const manifest = typeof spec.manifest === 'string' ? spec.manifest : `${JSON.stringify(spec.manifest, null, 2)}\n`;
-    await writeFile(path.join(folder, kind === 'profile' ? 'profile.json' : 'professional.json'), manifest);
-    if (spec.doc !== null) await writeFile(path.join(folder, kind === 'profile' ? 'PROFILE.md' : 'ROLE.md'), spec.doc ?? '# A unit\n\nSee the manifest.\n');
-    for (const [name, text] of Object.entries(spec.extra ?? {})) await writeFile(path.join(folder, name), text);
-  }
-  for (const [rel, text] of Object.entries(files)) {
-    await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
-    await writeFile(path.join(dir, rel), text);
-  }
-  return dir;
-}
 
 const load = (projectDir: string, catalogDir: string | null = null) => loadUnits({ projectDir, catalogDir, reserved: RESERVED });
 const unit = (set: UnitSet, ref: string): Unit => {

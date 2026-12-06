@@ -20,7 +20,9 @@ export { applyPlan, checkouts, checkRepo, describePlan, InitError, locate, pendi
 export { planUninstall } from './uninstall.ts';
 export { AGENT_IDS, AGENT_NAMES, agentLaunch, detectAgents, handoffPrompt, isAgentId, onPath } from './agents.ts';
 export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
-export { describeList, describeUnit, describeValidation } from './profiles/describe.ts';
+export { describeList, describeResolution, describeUnit, describeValidation } from './profiles/describe.ts';
+export { readProject } from './profiles/project.ts';
+export { resolve as resolveProfiles } from './profiles/resolve.ts';
 
 export interface StartOptions {
   repo: string;
