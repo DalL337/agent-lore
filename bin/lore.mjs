@@ -8,7 +8,10 @@
 //   lore uninstall  [--repo <path>] [--dry-run] [--all [--yes]]
 //   lore connect    [claude|codex] [--repo <path>]
 //   lore memory     seed|check <memory-dir> [--repo <path>]
-//   lore profile    list|show <id>[@<version>]|validate [<id>…]|resolve [--json] [--repo <path>]
+//   lore profile    list|show <id>[@<version>]|validate [<id>…]|resolve [--json]|status [--repo <path>]
+//   lore profile    review <id> --by <agent-id> --verdict pass|changes [--note <text>]
+//   lore profile    approve [<id>…]|activate|remove <profile>|upgrade <profile> [--to <version>]|rollback [<digest>]
+//   lore profile    suspend <id> --by <agent-id> --reason <text>|unsuspend <id>
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
 //   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground]
 //   lore hud status [--repo <path>] [--data <dir>]
@@ -23,7 +26,9 @@
 // `lore profile` reads profiles and professionals from LORE's catalog and
 // lore/profiles/ (hud/server/profiles/); `validate` exits 1 on an error, and
 // `resolve` (what lore/profiles/project.json's hires add up to) when it doesn't
-// resolve cleanly.
+// resolve cleanly. The acts that change what's active (approve, activate,
+// remove, rollback, unsuspend, switching an upgrade) need the owner at a
+// terminal; agents review, suspend and preview upgrades.
 // `lore session` is what the agents' hooks run: it keeps those files current,
 // starts the HUD, and prints the brief.
 // `lore hud` runs the HUD in the background (one per repository) and opens
@@ -66,7 +71,7 @@ function cliFor(server, repo) {
   }
 }
 
-const VALUED = new Set(['--repo', '--data', '--port', '--agents', '--agent']);
+const VALUED = new Set(['--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to']);
 const positionals = args.filter((a, i) => !a.startsWith('--') && !VALUED.has(args[i - 1]));
 const flag = (name) => args.includes(name);
 function option(name) {
@@ -523,15 +528,55 @@ async function memory() {
 }
 
 /**
- * `lore profile list|show|validate|resolve`: the profiles and professionals
- * this repository can see, in LORE's catalog and its own lore/profiles/, and
- * what the ones project.json hires add up to. Read only: nothing is hired,
- * approved or written here.
+ * The owner, as the profile commands reach them: a real terminal (stdin and
+ * stdout both), or none. Nothing stands in for it: no flag, no environment
+ * variable, no piped answer.
+ */
+function ownerGate() {
+  return {
+    terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    async ask(question) {
+      const { createInterface } = await import('node:readline/promises');
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        return await rl.question(question);
+      } finally {
+        rl.close();
+      }
+    },
+    say(lines) {
+      for (const line of lines) console.log(line);
+    },
+  };
+}
+
+/** After the lock or a suspension changes: the agents' files carry the new staff block. */
+function regenerate(server, repo) {
+  try {
+    const planned = server.planInit({ cwd: repo, suiteDir, packageDir: root, sync: true });
+    if (!server.pending(planned)) return;
+    server.applyPlan(planned);
+    console.log(`Regenerated ${changedPaths(planned).join(', ')}: the agents read the new staff from their next session.`);
+  } catch (err) {
+    console.log(`The agents' files weren't regenerated (${err.message}): \`lore sync\` does it.`);
+  }
+}
+
+const READING = ['list', 'show', 'validate', 'resolve', 'status'];
+const ACTS = ['review', 'approve', 'activate', 'remove', 'upgrade', 'rollback', 'suspend', 'unsuspend'];
+
+/**
+ * `lore profile …`: the profiles and professionals this repository can see,
+ * in LORE's catalog and its own lore/profiles/; what the ones project.json
+ * hires add up to; and the acts that put them to work (review, approve,
+ * activate, remove, upgrade, rollback, suspend, unsuspend). The acts that
+ * change what's active need the owner at a terminal
+ * (hud/server/profiles/lifecycle.ts).
  */
 async function profile() {
   const server = await loadServer();
   const [action = 'list', ...names] = positionals;
-  if (!['list', 'show', 'validate', 'resolve'].includes(action)) fail(`unknown profile command "${action}": use list, show <id>, validate [<id>…], or resolve`);
+  if (![...READING, ...ACTS].includes(action)) fail(`unknown profile command "${action}": use ${[...READING, ...ACTS].join(', ')}`);
   let set;
   try {
     set = server.loadRepoUnits({ repo: target().repo, catalogDir: path.join(root, 'suite', 'catalog'), suiteDir });
@@ -557,6 +602,32 @@ async function profile() {
     return;
   }
   console.log(`LORE ${version} · profile ${action} · ${nameOf(server, set.root)}`);
+  if (action === 'status') {
+    const { lines, ok } = server.describeStatus(set);
+    for (const line of lines) console.log(line);
+    if (!ok) process.exit(1);
+    return;
+  }
+  if (ACTS.includes(action)) {
+    const one = () => {
+      if (names.length !== 1) fail(`usage: lore profile ${action} <id>[@<version>]`);
+      return names[0];
+    };
+    const act = { set, gate: ownerGate() };
+    const outcome =
+      action === 'review' ? await server.review(act, one(), { by: option('--by'), verdict: option('--verdict'), note: option('--note') })
+      : action === 'approve' ? await server.approve(act, names)
+      : action === 'activate' ? await server.activate(act)
+      : action === 'remove' ? await server.removeProfile(act, one())
+      : action === 'upgrade' ? await server.upgrade(act, one(), option('--to'))
+      : action === 'rollback' ? await server.rollback(act, names[0])
+      : action === 'suspend' ? await server.suspend(act, one(), { by: option('--by'), reason: option('--reason') })
+      : await server.unsuspend(act, one(), { reason: option('--reason') });
+    for (const line of outcome.lines) console.log(line);
+    if (outcome.regenerate) regenerate(server, set.root);
+    if (!outcome.ok) process.exit(1);
+    return;
+  }
   if (action === 'list') {
     for (const line of server.describeList(set, set.labels)) console.log(line);
     return;
@@ -761,6 +832,10 @@ const USAGE = `lore ${version}
   lore memory     lore memory seed <dir>: shape Claude Code's memory folder as LORE's hub (check: verify it)
   lore profile    the profiles and professionals here and in LORE's catalog: list · show <id> · validate (exit 1 on an error)
                   · resolve [--json]: what lore/profiles/project.json hires adds up to (exit 1 unless it resolves cleanly)
+                  · status: the lock, its roles, drift, and what waits for the owner
+                  · review <id> --by <agent-id> --verdict pass|changes · suspend <id> --by <agent-id> --reason <text>
+                  · upgrade <profile> [--to <version>]: the requirement diff (the owner switches project.json at a terminal)
+                  · the owner, at a terminal: approve [<id>…] · activate · remove <profile> · rollback [<digest>] · unsuspend <id>
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
   lore hud status say whether this repository's HUD is running, and where

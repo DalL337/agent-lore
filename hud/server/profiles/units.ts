@@ -77,9 +77,12 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
  * a model past a reader: Unicode tag characters (invisible ASCII) and runs
  * of variation selectors (a byte each). Emoji keep two of them: a joiner
  * between pictographs, and one presentation selector straight after a
- * character that has both a text and an emoji form.
+ * character that has both a text and an emoji form. And control characters
+ * other than tab and newline: printed to a terminal, an escape sequence or a
+ * carriage return can rewrite what's on the screen, such as the line the
+ * owner reads before approving.
  */
-const HIDDEN = /(?<!\p{Emoji})[\uFE0E\uFE0F]|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|(?![\u200D\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
+const HIDDEN = /(?<!\p{Emoji})[\uFE0E\uFE0F]|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|(?![\u200D\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}|[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
 
 /** The first hidden character in a text: its code point (`U+202E`) and where it is. */
 export function hiddenCode(text: string): { code: string; index: number } | null {

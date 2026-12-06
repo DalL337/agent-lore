@@ -247,6 +247,40 @@ try {
     open.code === 1 && /✗ declared:app~web: app and web are declared in conflict/.test(open.out) && /app@1\.0\.0: app conflicts with web: Two release cadences\./.test(open.out) && /→ record the owner's decision in project\.json/.test(open.out),
     open.out.split('\n').slice(-3).join(' '),
   );
+  // The owner's acts: this shell has no terminal, as an agent's never does.
+  await hire(['web@1.0.0']);
+  const ledger = path.join(wired, 'lore', 'profiles', 'ledger.jsonl');
+  const refused = launcher('profile', 'approve');
+  check(
+    'lore profile approve without a terminal: refused (exit 1), naming the command the owner runs; units written here wait for a review',
+    refused.code === 1 &&
+      /only the owner can do it, at a terminal/.test(refused.out) &&
+      /Owner: run `lore profile approve designer@1\.0\.0 qa@1\.0\.0` in your own terminal\./.test(refused.out) &&
+      /web@1\.0\.0 · profile .*\n {4}✗ was written or adapted here, so it needs an independent review/.test(refused.out) &&
+      !existsSync(ledger),
+    refused.code === 1 ? '' : refused.out,
+  );
+  const reviewed = launcher('profile', 'review', 'web@1.0.0', '--by', 'codex', '--verdict', 'pass', '--note', 'Staffing matches the brief.');
+  check(
+    'lore profile review: an agent records its verdict in the ledger; git status stays empty',
+    reviewed.code === 0 && /Recorded in lore\/profiles\/ledger\.jsonl: codex · pass · Staffing matches the brief\.$/m.test(reviewed.out) && existsSync(ledger) && clean(),
+    reviewed.code === 0 ? '' : reviewed.out,
+  );
+  const waiting = launcher('profile', 'status');
+  check(
+    'lore profile status: no lock, and what waits for the owner',
+    waiting.code === 0 && /^No lock: core only\./m.test(waiting.out) && /^ {2}web@1\.0\.0 · sha256:[0-9a-f]{12} · ready: `lore profile approve`$/m.test(waiting.out) && /^ {2}qa\/web@1\.0\.0 · .* needs an independent review/m.test(waiting.out),
+    waiting.code === 0 ? '' : waiting.out,
+  );
+  const early = launcher('profile', 'activate');
+  check("lore profile activate before approval: exit 1, naming what isn't approved", early.code === 1 && /✗ web@1\.0\.0 isn't approved at sha256:/.test(early.out), early.code === 1 ? '' : early.out);
+  const held = launcher('profile', 'suspend', 'designer', '--by', 'codex', '--reason', 'Cites a policy that was removed.');
+  const lift = launcher('profile', 'unsuspend', 'designer');
+  check(
+    'lore profile suspend: an agent can; lifting it needs the owner',
+    held.code === 0 && /Suspended designer@1\.0\.0/.test(held.out) && lift.code === 1 && /Owner: run `lore profile unsuspend designer@1\.0\.0`/.test(lift.out),
+    held.code === 0 && lift.code === 1 ? '' : `${held.out}\n${lift.out}`,
+  );
   await writeFile(path.join(webQa, 'professional.json'), JSON.stringify({ ...webManifest, remove: ['qa:evidence'] }, null, 2));
   const loose = launcher('profile', 'validate', 'qa/web');
   check('…one that tries to loosen qa fails validate (exit 1) and says why', loose.code === 1 && /✗ remove: isn't a field: nothing can remove, override or lower a requirement/.test(loose.out), loose.out.split('\n').slice(1, 3).join(' '));

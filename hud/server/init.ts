@@ -51,6 +51,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync,
 import path from 'node:path';
 import { AGENT_IDS, claudeHooks, codexHooks, hasLoreHooks, isAgentId, mainDirectories, mergeDirectories, mergeHooks, type AgentId, type HookEvents } from './agents.ts';
 import { git, mainWorktree } from './config.ts';
+import { lockStatus, staffBlock } from './profiles/lock.ts';
 
 export interface InitOptions {
   /** Where the command was run; LORE installs at the main checkout's root. */
@@ -324,8 +325,27 @@ function planCopy(p: Planner, suiteDir: string) {
   }
 }
 
-/** The agents' instruction files in a checkout, carrying `loreMd` (LORE as read from that checkout's root). */
-function planInstructions(p: Planner, loreMd: string) {
+/**
+ * The staff block from the lock in the lore/profiles/ this checkout reads
+ * (its own on a branch that shares lore/, else the main checkout's): empty
+ * with no lock, so the generated files stay as they were before profiles.
+ */
+function staffFor(here: string, main: string): string {
+  const root = existsSync(path.join(here, 'lore', 'profiles')) ? here : main;
+  try {
+    return staffBlock(lockStatus(root));
+  } catch {
+    return ''; // `lore check` reports what's wrong with the lock
+  }
+}
+
+/**
+ * The agents' instruction files in a checkout, carrying `loreMd` (LORE as
+ * read from that checkout's root) and, once the owner has activated a
+ * staff, `staff`: the hired roles from lore/profiles/lock.json.
+ */
+function planInstructions(p: Planner, loreMd: string, staff: string) {
+  const lore = staff ? `${loreMd.trimEnd()}\n\n${staff}` : loreMd;
   const agents = fileState(p.root, 'AGENTS.md');
   const override = fileState(p.root, 'AGENTS.override.md');
   const claude = fileState(p.root, 'CLAUDE.md');
@@ -341,18 +361,18 @@ function planInstructions(p: Planner, loreMd: string) {
       p.warnings.push('Codex: your AGENTS.override.md is committed, and Codex reads it instead of AGENTS.md, so LORE cannot reach Codex without changing it. Add the contents of lore/LORE.md to it by hand.');
       p.changes.push({ path: 'AGENTS.override.md', kind: 'skipped', why: 'committed (see below)' });
     } else {
-      p.put('AGENTS.override.md', upsertBlock(override.text, MD_BEGIN, MD_END, loreMd), 'LORE block in your AGENTS.override.md, for Codex');
+      p.put('AGENTS.override.md', upsertBlock(override.text, MD_BEGIN, MD_END, lore), 'LORE block in your AGENTS.override.md, for Codex');
     }
   } else if (projectAgents) {
     p.put(
       'AGENTS.override.md',
-      `${HEADER}: this repository's AGENTS.md, then lore/LORE.md. Codex reads this file instead of AGENTS.md. Edit those two, not this one; \`lore sync\` regenerates it. -->\n\n${agents.text!.trimEnd()}\n\n---\n\n${loreMd}`,
+      `${HEADER}: this repository's AGENTS.md, then lore/LORE.md. Codex reads this file instead of AGENTS.md. Edit those two, not this one; \`lore sync\` regenerates it. -->\n\n${agents.text!.trimEnd()}\n\n---\n\n${lore}`,
       'your AGENTS.md + LORE, for Codex (AGENTS.md itself is untouched)',
     );
   } else {
     p.put(
       'AGENTS.md',
-      `${HEADER} from lore/LORE.md for agents that read AGENTS.md (Codex and others). Edit lore/LORE.md, not this file; \`lore sync\` regenerates it. -->\n\n${loreMd}`,
+      `${HEADER} from lore/LORE.md for agents that read AGENTS.md (Codex and others). Edit lore/LORE.md, not this file; \`lore sync\` regenerates it. -->\n\n${lore}`,
       'LORE for Codex and other AGENTS.md readers',
     );
     if (override.ours) p.drop('AGENTS.override.md', 'generated earlier; this repository no longer has an AGENTS.md of its own');
@@ -362,7 +382,7 @@ function planInstructions(p: Planner, loreMd: string) {
   if (!projectClaude && !claudeLocal.exists && !projectAgents) {
     p.put(
       'CLAUDE.md',
-      `${HEADER}. Claude Code reads LORE through the import below. Edit lore/LORE.md, not this file; \`lore sync\` regenerates it. -->\n\n@lore/LORE.md\n`,
+      `${HEADER}. Claude Code reads LORE through the import below. Edit lore/LORE.md, not this file; \`lore sync\` regenerates it. -->\n\n@lore/LORE.md\n${staff ? `\n${staff}` : ''}`,
       'imports lore/LORE.md for Claude Code',
     );
   } else {
@@ -377,7 +397,7 @@ function planInstructions(p: Planner, loreMd: string) {
       const withAgents = projectAgents && !projectClaude && !/^\s*@\.?\/?AGENTS\.md\s*$/m.test(ownText(claudeLocal.text));
       p.put(
         'CLAUDE.local.md',
-        upsertBlock(claudeLocal.text, MD_BEGIN, MD_END, `${withAgents ? '@AGENTS.md\n' : ''}@lore/LORE.md`),
+        upsertBlock(claudeLocal.text, MD_BEGIN, MD_END, `${withAgents ? '@AGENTS.md\n' : ''}@lore/LORE.md${staff ? `\n\n${staff.trimEnd()}` : ''}`),
         projectClaude
           ? 'imports lore/LORE.md for Claude Code (your CLAUDE.md is untouched)'
           : withAgents
@@ -686,7 +706,7 @@ export function planInit(options: InitOptions): InitPlan {
   const loreMd = rebaseLinks(readText(path.join(main, 'lore', 'LORE.md')) ?? readFileSync(path.join(options.suiteDir, 'LORE.md'), 'utf8'));
 
   // 2. The agents' instruction files.
-  planInstructions(p, loreMd);
+  planInstructions(p, loreMd, staffFor(main, main));
 
   // 3. .lore/: settings, and the runtime the hooks and launchers run.
   const { text: configText, config } = readConfig(main);
@@ -750,7 +770,7 @@ export function planWorktree(options: { cwd: string }): InitPlan {
       { ignore: false },
     );
   }
-  if (loreMd !== null) planInstructions(p, loreMd);
+  if (loreMd !== null) planInstructions(p, loreMd, staffFor(here, main));
   const { wired, claudeMemory } = agentsOf(readConfig(main).config, {});
   planHooks(p, wired, claudeMemory, true);
   planIgnore(p, commit);
@@ -891,6 +911,12 @@ export function checkRepo(options: { cwd: string; suiteDir: string; packageDir?:
       if (e.kind === 'remove') problems.push(`${where}${e.path} is left over from an earlier setup: \`lore sync\` removes it`);
     }
     warnings.push(...plan.warnings.map((w) => `${where}${w}`));
+    // The staff the owner activated: drift, a lock or ledger edited by hand, suspensions.
+    if (dir === main || existsSync(path.join(dir, 'lore', 'profiles'))) {
+      const staff = lockStatus(dir);
+      problems.push(...staff.problems.map((s) => `${where}${s}`));
+      warnings.push(...staff.warnings.map((w) => `${where}${w}`));
+    }
     const privatePath = (p: string) =>
       p.startsWith('.lore/') || p.startsWith('.research/') || (!plan.commit && p.startsWith('lore/')) || plan.managed.includes(p);
     // What `git status` would list as untracked: files neither tracked nor ignored.

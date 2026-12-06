@@ -1,9 +1,9 @@
 # Plan: profiles — the PMP and its staff
 
 *Written 2026-12-04 from the owner's brief ([profile-system-brief.md](profile-system-brief.md))
-and the rulings below; each ruling is settled. Status (2026-12-06):
+and the rulings below; each ruling is settled. Status (2026-12-05):
 **approved** with decisions D1–D8 as recommended; slice 1 merged (#18),
-slice 2 built. Ships as 0.4.0.*
+slice 2 pushed, slice 3 built. Ships as 0.4.0.*
 
 ## Goal
 
@@ -543,7 +543,7 @@ needs no new feature release.
 >   Each requirement cites LORE's own policies by repository path; nothing
 >   cites an outside source.
 
-> **Addendum (2026-12-06, slice 2: resolver).** Built on branch
+> **Addendum (2026-12-05, slice 2: resolver).** Built on branch
 > `feat/profile-resolver`. These choices go beyond the plan above and don't
 > change any decision:
 >
@@ -554,7 +554,7 @@ needs no new feature release.
 >   characters are refused. Waivers and the setting for tasks no scope
 >   matches come with tasks (slice 5).
 > - **A project hires profiles, never professionals directly** (owner
->   ruling, 2026-12-06). Roles and scopes come from a profile's staff, and
+>   ruling, 2026-12-05). Roles and scopes come from a profile's staff, and
 >   `project.json` has no staff list of its own. Even a one-role profile is
 >   a unit, so its staffing goes through the trail a settings file would
 >   skip: research and sources (slice 6), independent review, the owner's
@@ -593,6 +593,106 @@ needs no new feature release.
 >   conflicts with their sources and remedies. `--json` prints the
 >   resolution itself, which lists every unit it read with its digest, for
 >   slice 3's lock.
+
+> **Addendum (2026-12-05, slice 3: lock, ledger and the owner's acts).**
+> Built on branch `feat/profile-lock`. These choices go beyond the plan
+> above and don't change any decision:
+>
+> - **What needs the owner at a terminal** (owner ruling, 2026-12-05):
+>   every act that changes what's active. That means approve, activate,
+>   remove, rollback, lifting a suspension, switching `project.json` in an
+>   upgrade, and a review signed as the owner. Agents can review, suspend,
+>   preview an upgrade, and run `resolve`, `status` and `check`. Each act
+>   checks what it needs before the gate and prints it, so an agent's
+>   refusal names the exact command the owner runs. The terminal check is
+>   stdin and stdout both being a TTY. No flag or environment variable
+>   stands in for it; tests pass a gate of their own.
+> - **What the owner types.** To approve, the unit's id, shown next to its
+>   digest prefix. To remove a profile or switch an upgrade, its id. To
+>   activate or roll back, `activate` or `rollback`. Whenever an activation
+>   or a rollback lets go of a requirement, `loosen`, at a prompt of its
+>   own. A removal's prompt states how many requirements it lets go of.
+> - **Review before approval** (owner ruling, 2026-12-05). A unit written
+>   or adapted in the project needs a passing independent review of its
+>   current digest before the owner can approve it. The latest review
+>   decides, so a later `changes` blocks until someone passes it again. A
+>   unit identical to LORE's catalog copy can be approved directly. A
+>   reviewer can't be the unit's author when the ledger records who drafted
+>   it (slice 6's `lore profile new` will write those records).
+> - **The ledger** (`ledger.jsonl`) holds one JSON entry per line, and each
+>   entry names the hash of an earlier line. Editing, removing or
+>   reordering a line leaves later lines pointing at nothing. `check`
+>   reports that, and LORE won't append until it's settled. When two
+>   branches each append and are merged, the result reads as a fork, not as
+>   tampering. The ledger is tamper-evident, not tamper-proof: someone who
+>   rewrites every line after an edit isn't caught, as *Trust boundaries*
+>   says.
+> - **The lock** (`lock.json`) records:
+>   - the hired profiles;
+>   - each unit, with its digest and the ledger line where the owner
+>     approved it;
+>   - the roles, with their scopes and the units their requirements come
+>     from;
+>   - each requirement's level and a fingerprint of it, for the next diff;
+>   - `project.json`'s digest.
+>
+>   Every ledger entry that writes a lock carries that lock and
+>   `project.json` as the owner wrote it. That copy is what a rollback
+>   restores.
+> - **Activation copies the catalog's units into `lore/profiles/`**, so a
+>   lock never depends on which LORE version is installed, and rollback
+>   works offline (as the files table says).
+> - **The requirement diff** is shown by an upgrade preview, activate,
+>   remove and rollback. It lists requirements added, raised, changed
+>   (text, check, basis, waivability, or a filled-in parameter), lowered
+>   and removed. Lowering and removing loosen.
+> - **Upgrade** previews for anyone. At a terminal it also switches
+>   `project.json` and records the switch. Agents' instructions don't change
+>   until the owner approves and activates. The `loosen` acknowledgment is
+>   asked at activation, so editing `project.json` by hand can't skip it.
+> - **Suspension** is per unit version. It blocks approving and activating
+>   that version and marks the roles that use it. `check` warns rather than
+>   fails, because a suspension is a recorded state, not drift. A fixed
+>   version is approved and activated as usual.
+> - **Drift.** `lore check` fails when:
+>   - a locked unit has changed or is gone;
+>   - `project.json` changed after activation;
+>   - `lock.json` isn't the lock the ledger last recorded;
+>   - a locked unit has no owner approval in the ledger;
+>   - the ledger's history changed.
+>
+>   Line endings don't count as a change, so autocrlf isn't drift (tested).
+>   The session brief names the first problem. It also lists the owner's
+>   acts from the last 14 days, so every approval shows up in the next
+>   brief.
+> - **The staff block** is a *Hired staff* section added after LORE in the
+>   generated `AGENTS.md` (or `AGENTS.override.md`), and in `CLAUDE.md` or
+>   the `CLAUDE.local.md` block. It lists each role's professional and
+>   scope, marks roles that changed or are suspended, and points to
+>   `lore profile show <professional>` (slice 5 swaps that for
+>   `lore task open`). With no lock, or nothing hired, there is no block and
+>   the files are byte-identical, which an install test checks. Activation
+>   regenerates the files straight away; `lore sync` and the session hook
+>   keep them current.
+> - **LORE.md §1** now has the authority line for hired staff, as planned.
+>   Existing installs don't receive it, because `update` never touches
+>   `lore/`. The staff block states the same rule.
+> - **`lore profile status`** shows the lock, its roles and units, what is
+>   waiting for approval and why, any suspensions, and recent owner acts.
+> - **Open check (Risks): do agents' shells have a terminal?**
+>   - Claude Code: confirmed that they don't. Its Bash and PowerShell tools
+>     have no TTY on stdin, stdout or stderr, so approval is refused there.
+>     The CLI e2e runs the same way.
+>   - Codex: not confirmed. The canary in this slice failed because a model
+>     wasn't available, so the check itself never ran. If Codex runs
+>     commands in a pseudo-terminal, the gate doesn't hold there, and
+>     approvals would rest on the ledger and the brief alone. The owner can
+>     check from inside Codex:
+>     `node -e "console.log(Boolean(process.stdin.isTTY && process.stdout.isTTY))"`
+>     should print `false`.
+> - **Not covered by tests:** the CLI's prompts at a real terminal, since
+>   the test environment has no pseudo-terminal. The logic behind them is
+>   tested through the gate.
 
 ## Brief acceptance criteria → where they're shown
 
