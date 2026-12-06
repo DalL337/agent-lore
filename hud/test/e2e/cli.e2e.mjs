@@ -209,6 +209,44 @@ try {
   check('…naming one unit twice checks it once', twice.code === 0 && /^1 unit checked: 1 valid\.$/m.test(twice.out), twice.out.split('\n').slice(1, 4).join(' '));
   const shown = launcher('profile', 'show', 'qa/web');
   check('lore profile show: what it extends, and the should it raised', shown.code === 0 && /^extends +qa@1\.0\.0$/m.test(shown.out) && /^ {2}must +qa:regression +from qa@1\.0\.0, raised from should$/m.test(shown.out), shown.code === 0 ? '' : shown.out);
+  // Resolve: what lore/profiles/project.json hires adds up to.
+  const none = launcher('profile', 'resolve');
+  check('lore profile resolve: with no project.json, nothing is hired (exit 0)', none.code === 0 && /nothing is hired, so work runs on LORE's core rules alone/.test(none.out), none.code === 0 ? '' : none.out);
+  const profileDir = (id) => path.join(wired, 'lore', 'profiles', id, '1.0.0');
+  const writeProfile = async (id, manifest) => {
+    await mkdir(profileDir(id), { recursive: true });
+    await writeFile(path.join(profileDir(id), 'profile.json'), JSON.stringify({ schema: 1, kind: 'profile', id, version: '1.0.0', title: id, ...manifest }, null, 2));
+    await writeFile(path.join(profileDir(id), 'PROFILE.md'), `# ${id}\n\nThe staff for this project.\n`);
+  };
+  const hire = (profiles) => writeFile(path.join(wired, 'lore', 'profiles', 'project.json'), JSON.stringify({ schema: 1, profiles }, null, 2));
+  await writeProfile('web', {
+    staff: [
+      { role: 'tester', professional: 'qa/web@1.0.0', scope: { kinds: ['page'] } },
+      { role: 'designer', professional: 'designer@1.0.0', scope: { paths: 'src/ui/**' } },
+    ],
+    reviews: [{ of: 'designer', by: 'tester' }],
+  });
+  await hire(['web@1.0.0']);
+  const hired = launcher('profile', 'resolve');
+  check(
+    'lore profile resolve: a project profile staffing the catalog resolves cleanly; git status stays empty',
+    hired.code === 0 && /^ {2}tester · qa\/web@1\.0\.0 → qa@1\.0\.0 · staffed by web@1\.0\.0$/m.test(hired.out) && /^ {6}reviewed by +tester$/m.test(hired.out) && /^Resolves cleanly: 2 roles, /m.test(hired.out) && clean(),
+    hired.code === 0 ? '' : hired.out,
+  );
+  const asJson = launcher('profile', 'resolve', '--json');
+  let parsed = null;
+  try {
+    parsed = JSON.parse(asJson.out);
+  } catch {}
+  check('…--json prints the resolution itself', asJson.code === 0 && parsed?.clean === true && parsed.roles.map((r) => r.key).join(' ') === 'web@1.0.0#designer web@1.0.0#tester', parsed ? '' : asJson.out.slice(0, 200));
+  await writeProfile('app', { staff: [{ role: 'tester', professional: 'qa@1.0.0', scope: { kinds: ['screen'] } }], conflicts: [{ with: 'web', note: 'Two release cadences.' }] });
+  await hire(['app@1.0.0', 'web@1.0.0']);
+  const open = launcher('profile', 'resolve');
+  check(
+    '…an open declared conflict fails resolve (exit 1), with its source and what to do',
+    open.code === 1 && /✗ declared:app~web: app and web are declared in conflict/.test(open.out) && /app@1\.0\.0: app conflicts with web: Two release cadences\./.test(open.out) && /→ record the owner's decision in project\.json/.test(open.out),
+    open.out.split('\n').slice(-3).join(' '),
+  );
   await writeFile(path.join(webQa, 'professional.json'), JSON.stringify({ ...webManifest, remove: ['qa:evidence'] }, null, 2));
   const loose = launcher('profile', 'validate', 'qa/web');
   check('…one that tries to loosen qa fails validate (exit 1) and says why', loose.code === 1 && /✗ remove: isn't a field: nothing can remove, override or lower a requirement/.test(loose.out), loose.out.split('\n').slice(1, 3).join(' '));

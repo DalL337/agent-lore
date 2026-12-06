@@ -82,7 +82,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 const HIDDEN = /(?<!\p{Emoji})[\uFE0E\uFE0F]|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|(?![\u200D\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
 
 /** The first hidden character in a text: its code point (`U+202E`) and where it is. */
-function hiddenCode(text: string): { code: string; index: number } | null {
+export function hiddenCode(text: string): { code: string; index: number } | null {
   const found = HIDDEN.exec(text);
   if (!found) return null;
   return { code: `U+${found[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`, index: found.index };
@@ -93,7 +93,7 @@ function hiddenCode(text: string): { code: string; index: number } | null {
  * JSON can write one as an escape, which the file's own text doesn't show,
  * so the parsed values are checked as well as the file.
  */
-function hiddenInValue(value: unknown, where: string): { at: string; code: string } | null {
+export function hiddenInValue(value: unknown, where: string): { at: string; code: string } | null {
   if (typeof value === 'string') {
     const found = hiddenCode(value);
     return found ? { at: where, code: found.code } : null;
@@ -107,7 +107,7 @@ function hiddenInValue(value: unknown, where: string): { at: string; code: strin
   return null;
 }
 
-const HIDDEN_HARM = 'it could hide text from the reviewer who approves this unit';
+export const HIDDEN_HARM = 'it could hide text from the reviewer who approves this unit';
 /**
  * Files an operating system writes into folders on its own (macOS Finder,
  * Windows Explorer), in lower case: skipped, never read or hashed. Any
@@ -276,7 +276,7 @@ function inheritance(chain: Unit[]): Map<string, Inherited> {
  * inherited bounds it left out. A later specialization is checked against
  * this, so a bound once set can't fall out of the chain.
  */
-function narrowed(own: Parameter, base: Parameter): Parameter {
+export function narrowed(own: Parameter, base: Parameter): Parameter {
   return { ...base, ...own }; // a parsed parameter holds only the keys its author wrote
 }
 
@@ -597,6 +597,8 @@ export interface RepoUnits extends UnitSet {
   root: string;
   projectDir: string;
   labels: { catalog: string; project: string };
+  /** Core's names and every policy's, the project's own included: nothing in the project's configuration may name them. */
+  reserved: string[];
 }
 
 /**
@@ -616,5 +618,6 @@ export function loadRepoUnits(options: { repo: string; catalogDir: string; suite
   const labels = { catalog: slash(path.resolve(options.catalogDir)), project };
   const reserved = options.suiteDir ? policyNames(path.join(options.suiteDir, 'policies')) : [];
   const projectPolicies = policyNames(path.join(root, 'lore', 'policies'));
-  return { ...loadUnits({ catalogDir: options.catalogDir, projectDir, labels, reserved, projectPolicies }), root, projectDir, labels };
+  const names = [...new Set([...RESERVED, ...reserved, ...projectPolicies])].sort(order);
+  return { ...loadUnits({ catalogDir: options.catalogDir, projectDir, labels, reserved, projectPolicies }), root, projectDir, labels, reserved: names };
 }
