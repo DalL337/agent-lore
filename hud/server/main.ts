@@ -19,6 +19,8 @@ export { getJson, resolveConfig, type HudConfig, type HudInstance };
 export { applyPlan, checkouts, checkRepo, describePlan, InitError, locate, pending, planInit, planWorktree, suiteDrift, type InitPlan } from './init.ts';
 export { planUninstall } from './uninstall.ts';
 export { AGENT_IDS, AGENT_NAMES, agentLaunch, detectAgents, handoffPrompt, isAgentId, onPath } from './agents.ts';
+export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
+export { describeList, describeUnit, describeValidation } from './profiles/describe.ts';
 
 export interface StartOptions {
   repo: string;

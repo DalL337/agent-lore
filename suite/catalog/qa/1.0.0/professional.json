@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "kind": "professional",
+  "id": "qa",
+  "version": "1.0.0",
+  "title": "QA",
+  "description": "Barebones quality assurance: shows, with evidence, that work does what it claims. Hire it as it is, or refine it for a domain's own testing practice.",
+  "requirements": [
+    {
+      "id": "qa:checks-run",
+      "level": "must",
+      "text": "The project's standard check suite ran against the final state of the work, and its output was read.",
+      "check": "evidence",
+      "basis": "established-practice",
+      "sources": ["verification"]
+    },
+    {
+      "id": "qa:evidence",
+      "level": "must",
+      "text": "Every claim that the work is verified points at what shows it: check output, a test, a screenshot, or a recorded observation.",
+      "check": "review",
+      "basis": "established-practice",
+      "sources": ["verification"]
+    },
+    {
+      "id": "qa:failures-investigated",
+      "level": "must",
+      "text": "A failed check is investigated to its cause. It is not rerun until it passes, or skipped, unless the owner accepted that debt in writing, dated.",
+      "check": "review",
+      "basis": "established-practice",
+      "sources": ["verification"]
+    },
+    {
+      "id": "qa:status-honest",
+      "level": "must",
+      "text": "Each finding is reported at the status its evidence supports (suspected, reproduced, or verified fixed), and what was not exercised is named.",
+      "check": "review",
+      "basis": "established-practice",
+      "sources": ["adversarial-check"]
+    },
+    {
+      "id": "qa:regression",
+      "level": "should",
+      "text": "A fixed defect keeps the reproduction that failed before the repair and passes, unchanged, after it.",
+      "check": "evidence",
+      "basis": "established-practice",
+      "sources": ["adversarial-check"]
+    }
+  ],
+  "deliverables": [
+    {
+      "id": "qa:report",
+      "text": "The pass/fail evidence, recorded where the work is tracked (its plan, PR, or task record): what was checked, how, each result, and what was not covered."
+    }
+  ],
+  "sources": [
+    {
+      "id": "verification",
+      "title": "Verification policy, Rules 1, 2 and 4",
+      "publisher": "LORE",
+      "version": "0.3.0",
+      "path": "lore/policies/verification.md"
+    },
+    {
+      "id": "adversarial-check",
+      "title": "Adversarial check policy, Rule 3 (steps 6 and 7) and Rule 5",
+      "publisher": "LORE",
+      "version": "0.3.0",
+      "path": "lore/policies/adversarial-check.md"
+    }
+  ],
+  "limitations": "Barebones: drawn only from LORE's own verification and adversarial-check policies, with no outside research. It knows nothing of a domain's own testing practice, such as playtesting, accessibility audits or load testing; refine it for that."
+}

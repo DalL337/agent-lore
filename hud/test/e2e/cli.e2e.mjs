@@ -6,7 +6,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,6 +186,33 @@ try {
   );
   if (shared?.pid) sessionPid = shared.pid;
   launcher('hud', 'stop');
+
+  // Profiles: LORE's catalog ships in the runtime copy; the project's own units sit beside it in lore/profiles/ (private, like lore/).
+  const profiles = launcher('profile', 'list');
+  check(
+    'lore profile list: LORE’s catalog, from the runtime copy',
+    profiles.code === 0 && /^ {2}qa@1\.0\.0 +professional +QA +sha256:[0-9a-f]{12}$/m.test(profiles.out) && /^ {2}designer@1\.0\.0 /m.test(profiles.out) && /This project \(lore\/profiles\/\): none yet/.test(profiles.out),
+    profiles.code === 0 ? '' : profiles.out,
+  );
+  const webQa = path.join(wired, 'lore', 'profiles', 'qa', 'web', '1.0.0');
+  const webManifest = { schema: 1, kind: 'professional', id: 'qa/web', version: '1.0.0', title: 'Web QA', extends: 'qa@1.0.0', raise: ['qa:regression'] };
+  await mkdir(webQa, { recursive: true });
+  await writeFile(path.join(webQa, 'professional.json'), JSON.stringify(webManifest, null, 2));
+  await writeFile(path.join(webQa, 'ROLE.md'), '# Web QA\n\nRaises `qa:regression` for the web.\n');
+  const valid = launcher('profile', 'validate');
+  check(
+    'lore profile validate: a specialization in lore/profiles/ checks out against the catalog; git status stays empty',
+    valid.code === 0 && /^ {2}✓ qa\/web@1\.0\.0 +lore\/profiles\/qa\/web\/1\.0\.0$/m.test(valid.out) && /^3 units checked: 3 valid\.$/m.test(valid.out) && clean(),
+    valid.code === 0 ? '' : valid.out,
+  );
+  const twice = launcher('profile', 'validate', 'qa', 'qa@1.0.0');
+  check('…naming one unit twice checks it once', twice.code === 0 && /^1 unit checked: 1 valid\.$/m.test(twice.out), twice.out.split('\n').slice(1, 4).join(' '));
+  const shown = launcher('profile', 'show', 'qa/web');
+  check('lore profile show: what it extends, and the should it raised', shown.code === 0 && /^extends +qa@1\.0\.0$/m.test(shown.out) && /^ {2}must +qa:regression +from qa@1\.0\.0, raised from should$/m.test(shown.out), shown.code === 0 ? '' : shown.out);
+  await writeFile(path.join(webQa, 'professional.json'), JSON.stringify({ ...webManifest, remove: ['qa:evidence'] }, null, 2));
+  const loose = launcher('profile', 'validate', 'qa/web');
+  check('…one that tries to loosen qa fails validate (exit 1) and says why', loose.code === 1 && /✗ remove: isn't a field: nothing can remove, override or lower a requirement/.test(loose.out), loose.out.split('\n').slice(1, 3).join(' '));
+  await rm(path.join(wired, 'lore', 'profiles'), { recursive: true, force: true });
 
   const listing = launcher('connect');
   check('lore connect lists both as connected', /Claude Code\s+connected \(default\)/.test(listing.out) && /Codex\s+connected/.test(listing.out));
