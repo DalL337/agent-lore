@@ -22,6 +22,10 @@ export const BUILTINS: Readonly<Record<string, Readonly<Record<string, Parameter
   'json-valid': { path: 'string' },
   'heading-present': { path: 'string', heading: 'string' },
 };
+/** The builtin args that name files: each stays inside the repository, however it is given. */
+export const PATH_ARGS: ReadonlySet<string> = new Set(['path', 'glob']);
+/** What a path in a unit must be, said the same way wherever one is checked. */
+export const INSIDE = 'must be relative to the repository, with forward slashes, and stay inside it';
 /** First id segments no unit may use: they name core governance. The policies' names are added to these. */
 export const RESERVED = ['core', 'lore'];
 /** Requirement text longer than this is flagged: tasks carry it into an agent's context. */
@@ -305,7 +309,7 @@ type Reader = ReturnType<typeof reader>;
 const anyText = (value: unknown) => typeof value === 'string' && value.trim() !== '';
 
 /** A path inside the repository, written portably: relative, forward slashes, never climbing out. */
-function repoPath(value: string): boolean {
+export function repoPath(value: string): boolean {
   return !value.startsWith('/') && !/^[a-zA-Z]:/.test(value) && !value.includes('\\') && !value.split('/').includes('..');
 }
 
@@ -342,7 +346,7 @@ function source(r: Reader, value: unknown, where: string): Source | undefined {
   const file = r.text(o, 'path', where);
   if (file !== undefined) {
     if (repoPath(file)) s.path = file;
-    else r.error(field(where, 'path'), `"${file}" must be relative to the repository, with forward slashes, and stay inside it`);
+    else r.error(field(where, 'path'), `"${file}" ${INSIDE}`);
   }
   if (!has(o, 'url') && !has(o, 'path')) r.error(where, "needs a url or a path: a source nobody can open can't support anything");
   if (has(o, 'url') && !has(o, 'retrieved')) r.error(field(where, 'retrieved'), 'missing: an online source needs the date it was read (YYYY-MM-DD), since it can change');
@@ -360,7 +364,10 @@ function builtinArgs(r: Reader, o: Raw, where: string, name: string): Record<str
   for (const key of wanted) {
     const v = r.text(args, key, w);
     if (v === undefined) continue;
-    if (v.startsWith('param:') && !ITEM_ID.test(v.slice(6))) r.error(field(w, key), `"${v}" must name a parameter: param:<unit id>:<name>`);
+    if (v.startsWith('param:')) {
+      if (ITEM_ID.test(v.slice(6))) out[key] = v;
+      else r.error(field(w, key), `"${v}" must name a parameter: param:<unit id>:<name>`);
+    } else if (PATH_ARGS.has(key) && !repoPath(v)) r.error(field(w, key), `"${v}" ${INSIDE}`);
     else out[key] = v;
   }
   return out;
@@ -420,8 +427,11 @@ export function valueProblem(p: Pick<Parameter, 'type' | 'min' | 'max' | 'values
       if (typeof value !== 'boolean') return 'must be true or false';
       break;
     case 'string':
+      if (!anyText(value)) return 'must be a non-empty string';
+      break;
     case 'glob':
       if (!anyText(value)) return 'must be a non-empty string';
+      if (!repoPath(value as string)) return `"${value}" is a glob, so it ${INSIDE}`;
       break;
     case 'enum':
       if (!p.values?.includes(value as string)) return `must be one of ${quote(p.values ?? [])}`;
@@ -483,7 +493,10 @@ function validator(r: Reader, value: unknown, where: string): Validator | undefi
     const perms = r.fields(o.permissions, w, ['network', 'writes'], []);
     if (perms) {
       if (has(perms, 'network') && typeof perms.network !== 'boolean') r.error(field(w, 'network'), 'must be true or false');
-      const writes = r.list(perms, 'writes', w, anyString);
+      const writes = r.list(perms, 'writes', w, (v, wi) => {
+        const file = anyString(v, wi);
+        return file === undefined || repoPath(file) ? file : void r.error(wi, `"${file}" ${INSIDE}`);
+      });
       permissions = { network: perms.network === true, writes };
     }
   }
@@ -524,7 +537,7 @@ export function checkManifest(raw: unknown, unit: Unit, reserved: Set<string>): 
   const version = r.text(o, 'version', '', { pattern: VERSION, what: 'a version, like 1.0.0' });
   if (version !== undefined && version !== unit.version) r.error('version', `is "${version}", but the folder says ${unit.version}: they must match`);
   const first = unit.id.split('/')[0];
-  if (reserved.has(first)) r.error('id', `"${first}" is reserved: core governance and LORE's policies own that name, so no unit's ids may start with it`);
+  if (reserved.has(first)) r.error('id', `"${first}" is reserved: core governance or a policy owns that name, so no unit's ids may start with it`);
 
   const description = r.text(o, 'description', '');
   const limitations = r.text(o, 'limitations', '');
@@ -625,7 +638,7 @@ function signal(r: Reader, value: unknown, where: string): Signal | undefined {
   const shape = has(o, 'file') ? !has(o, 'manifest') && !has(o, 'dependency') : has(o, 'manifest') && has(o, 'dependency');
   if (!shape) r.error(where, 'must be { "file": <glob> } or { "manifest": <file>, "dependency": <name> }');
   for (const [key, v] of [['file', file], ['manifest', manifest]] as const) {
-    if (v !== undefined && !repoPath(v)) r.error(field(where, key), `"${v}" must be relative to the repository, with forward slashes, and stay inside it`);
+    if (v !== undefined && !repoPath(v)) r.error(field(where, key), `"${v}" ${INSIDE}`);
   }
   if (r.errors() !== before) return undefined;
   return file !== undefined ? { file } : { manifest: manifest!, dependency: dependency! };

@@ -488,9 +488,11 @@ needs no new feature release.
 > - **Layout.** A unit lives in `<id>/<version>/`. The version folder is
 >   recognized by its semver name, and the manifest's file name decides
 >   the kind. A unit holds its manifest and its document, nothing else.
->   `.DS_Store` is skipped. Any other hidden file is refused, since LORE
+>   Files the system writes on its own (`.DS_Store`, `desktop.ini`,
+>   `Thumbs.db`) are skipped. Any other hidden file is refused, since LORE
 >   would neither read nor hash it, and so are links, subfolders and other
->   files.
+>   files. A version folder without exactly one manifest is an error of its
+>   own; it doesn't make the id's other versions look like a second kind.
 > - **Digest** (`hud/server/profiles/digest.ts`): SHA-256 over the unit's
 >   files in name order, each framed by its name and length. JSON is hashed
 >   in canonical form (sorted keys, no spacing), and other text with LF
@@ -506,13 +508,19 @@ needs no new feature release.
 > - **Reserved ids** (semantics 8, done here rather than in slice 2): a
 >   unit id's first segment can't be `core`, `lore`, or any policy's name,
 >   whether from the suite or from the project's own `lore/policies/`.
+>   A catalog unit named like one of the project's own policies is left
+>   out of that project with a warning, not refused: there its ids would
+>   read as the policy's, and only the owner can rename the policy.
 > - **What a reviewer can't see is refused:** a key written twice in one
 >   JSON object (JSON keeps only the last), and invisible characters in a
->   manifest or a document, which covers direction overrides, zero-width
->   marks and Unicode tag characters. They're refused whether written
->   directly or as JSON escapes, which parsing turns into the real
->   characters. This narrows the "injected text that a reviewer misses"
->   gap in *Trust boundaries*; it doesn't close it.
+>   manifest or a document: every default-ignorable code point, which
+>   covers direction overrides, zero-width marks, soft hyphens, variation
+>   selectors and Unicode tag characters. Emoji keep a joiner between
+>   pictographs and one presentation selector after a character that has
+>   an emoji form. They're refused whether written directly or as JSON
+>   escapes, which parsing turns into the real characters. This narrows
+>   the "injected text that a reviewer misses" gap in *Trust boundaries*;
+>   it doesn't close it.
 > - **`requires`**, checked here rather than left to slice 2: a profile it
 >   requires must exist, be valid, and not require its way back in a
 >   circle.
@@ -524,9 +532,13 @@ needs no new feature release.
 >   builtin check takes `args` (`file-exists: path`, `glob-matches: glob`,
 >   `json-valid: path`, `heading-present: path, heading`), and each value
 >   can be `param:<id>`, naming a parameter of the matching type (a glob
->   for `glob`, a string otherwise). A source needs a `url` (with `retrieved`) or a
->   repository `path`. A validator declares `command`, `inputs` and
->   `permissions { network, writes }`.
+>   for `glob`, a string otherwise). A source needs a `url` (with
+>   `retrieved`) or a repository `path`. A validator declares
+>   `command`, `inputs` and `permissions { network, writes }`. A
+>   builtin's `path` or `glob`, a glob parameter's values, a string
+>   parameter's default where a builtin reads it as a path, and a
+>   validator's `writes` stay inside the repository. The builtin runner
+>   (slice 6) checks resolved values again, since the project sets its own.
 > - **D6 as built:** `qa@1.0.0` and `designer@1.0.0` in `suite/catalog/`.
 >   Each requirement cites LORE's own policies by repository path; nothing
 >   cites an outside source.

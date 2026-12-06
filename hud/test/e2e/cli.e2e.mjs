@@ -205,6 +205,8 @@ try {
     valid.code === 0 && /^ {2}✓ qa\/web@1\.0\.0 +lore\/profiles\/qa\/web\/1\.0\.0$/m.test(valid.out) && /^3 units checked: 3 valid\.$/m.test(valid.out) && clean(),
     valid.code === 0 ? '' : valid.out,
   );
+  const twice = launcher('profile', 'validate', 'qa', 'qa@1.0.0');
+  check('…naming one unit twice checks it once', twice.code === 0 && /^1 unit checked: 1 valid\.$/m.test(twice.out), twice.out.split('\n').slice(1, 4).join(' '));
   const shown = launcher('profile', 'show', 'qa/web');
   check('lore profile show: what it extends, and the should it raised', shown.code === 0 && /^extends +qa@1\.0\.0$/m.test(shown.out) && /^ {2}must +qa:regression +from qa@1\.0\.0, raised from should$/m.test(shown.out), shown.code === 0 ? '' : shown.out);
   await writeFile(path.join(webQa, 'professional.json'), JSON.stringify({ ...webManifest, remove: ['qa:evidence'] }, null, 2));

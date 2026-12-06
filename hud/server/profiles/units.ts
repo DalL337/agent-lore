@@ -38,12 +38,15 @@ import {
   DOCS,
   field,
   has,
+  INSIDE,
   ITEM_ID,
   itemsOf,
   MANIFESTS,
   ok,
   order,
+  PATH_ARGS,
   quote,
+  repoPath,
   RESERVED,
   SAY_SLUG,
   SLUG,
@@ -68,11 +71,15 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 /**
  * Characters a reviewer can't see that change what a reader, or an agent,
- * takes from the text: direction overrides and isolates, zero-width marks,
- * and Unicode tag characters (invisible ASCII, a known way to smuggle
- * instructions to a model).
+ * takes from the text: every default-ignorable code point. That covers
+ * direction overrides and isolates, zero-width marks, the soft hyphen,
+ * invisible operators, fillers, and the two known ways to smuggle text to
+ * a model past a reader: Unicode tag characters (invisible ASCII) and runs
+ * of variation selectors (a byte each). Emoji keep two of them: a joiner
+ * between pictographs, and one presentation selector straight after a
+ * character that has both a text and an emoji form.
  */
-const HIDDEN = /[\u061C\u200B\u200C\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
+const HIDDEN = /(?<!\p{Emoji})[\uFE0E\uFE0F]|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|(?![\u200D\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
 
 /** The first hidden character in a text: its code point (`U+202E`) and where it is. */
 function hiddenCode(text: string): { code: string; index: number } | null {
@@ -101,8 +108,15 @@ function hiddenInValue(value: unknown, where: string): { at: string; code: strin
 }
 
 const HIDDEN_HARM = 'it could hide text from the reviewer who approves this unit';
-/** Hidden files a system writes on its own: skipped, never read or hashed. Any other is refused. */
-const SYSTEM_FILES = new Set(['.DS_Store']);
+/**
+ * Files an operating system writes into folders on its own (macOS Finder,
+ * Windows Explorer), in lower case: skipped, never read or hashed. Any
+ * other hidden file is refused.
+ */
+const SYSTEM_FILES = new Set(['.ds_store', 'desktop.ini', 'thumbs.db']);
+
+/** Units with no single manifest, so their kind is only a guess: it can't clash with another version's. */
+const unsettled = new WeakSet<Unit>();
 
 function readUnit(dir: string, id: string, version: string, origin: Origin, where: string, reserved: Set<string>): Unit {
   const unit: Unit = { kind: 'professional', id, version, ref: `${id}@${version}`, origin, dir, where, digest: '', manifest: null, doc: null, issues: [] };
@@ -111,7 +125,7 @@ function readUnit(dir: string, id: string, version: string, origin: Origin, wher
   const names: string[] = [];
   const hiddenIn = new Set<string>();
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => order(a.name, b.name))) {
-    if (SYSTEM_FILES.has(entry.name)) continue;
+    if (SYSTEM_FILES.has(entry.name.toLowerCase())) continue;
     if (entry.name.startsWith('.')) {
       error(entry.name, 'hidden, inside a unit: LORE would neither read it nor hash it, so it could hold text nobody approved. Move it out of the unit');
       continue;
@@ -145,6 +159,8 @@ function readUnit(dir: string, id: string, version: string, origin: Origin, wher
 
   const kinds = (['professional', 'profile'] as const).filter((k) => names.includes(MANIFESTS[k]));
   if (kinds.length !== 1) {
+    unsettled.add(unit);
+    if (!kinds.length && names.includes(DOCS.profile) && !names.includes(DOCS.professional)) unit.kind = 'profile';
     error(kinds.length ? MANIFESTS.profile : '', kinds.length ? 'both professional.json and profile.json: a unit is one or the other' : 'no professional.json or profile.json');
     return unit;
   }
@@ -289,6 +305,8 @@ interface ParameterUse {
   at: string;
   /** The type the use needs, and how to say so; null when any type will do. */
   need: { type: Parameter['type']; says: string } | null;
+  /** The value names a file, so it must stay inside the repository. */
+  names?: boolean;
 }
 
 /** param:<id> references in a manifest: builtin args, validator inputs, staff scopes. */
@@ -299,7 +317,7 @@ function parameterRefs(m: Manifest): ParameterUse[] {
     for (const [key, v] of Object.entries(req.args ?? {})) {
       if (!v.startsWith('param:')) continue;
       const type = BUILTINS[builtin][key];
-      out.push({ ref: v.slice(6), at: field(field(at(req), 'args'), key), need: { type, says: `builtin:${builtin} takes ${an(type)} as its ${key}` } });
+      out.push({ ref: v.slice(6), at: field(field(at(req), 'args'), key), need: { type, says: `builtin:${builtin} takes ${an(type)} as its ${key}` }, names: PATH_ARGS.has(key) });
     }
   }
   for (const val of m.validators) for (const v of val.inputs) if (v.startsWith('param:')) out.push({ ref: v.slice(6), at: field(at(val), 'inputs'), need: null });
@@ -319,10 +337,15 @@ function checkParameterUses(unit: Unit, m: Manifest, params: Map<string, Paramet
     const p = params.get(use.ref);
     if (!p) error(unit, use.at, `param:${use.ref} isn't a parameter ${missing}`);
     else if (use.need && p.type !== use.need.type) error(unit, use.at, `param:${use.ref} is ${an(p.type)} parameter; ${use.need.says}`);
+    // A glob's own values are checked where it's declared; a string becomes a path only here.
+    else if (use.names && typeof p.default === 'string' && !repoPath(p.default)) {
+      error(unit, use.at, `param:${use.ref} defaults to "${p.default}", which names a file here, so it ${INSIDE}`);
+    }
   }
 }
 
-const CITATION = /(?<![a-z0-9/:-])([a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*):([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?![a-z0-9-])/g;
+/** An item id in a document, alone or after validator: or param:, as the manifest writes them. */
+const CITATION = /(?<![a-z0-9/:-])(?:(?:validator|param):)?(([a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*):[a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?![a-z0-9-])/g;
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** The document cites ids, never ones that don't exist, and doesn't restate what the manifest says. */
@@ -330,7 +353,7 @@ function checkDoc(unit: Unit, units: Set<string>, known: Set<string>) {
   if (unit.doc === null || !unit.manifest) return;
   const doc = DOCS[unit.kind];
   const flagged = new Set<string>();
-  for (const [id, owner] of unit.doc.matchAll(CITATION)) {
+  for (const [, id, owner] of unit.doc.matchAll(CITATION)) {
     if (units.has(owner) && !known.has(id) && !flagged.has(id)) {
       flagged.add(id);
       unit.issues.push({ level: 'warning', at: doc, message: `cites ${id}, which ${unit.ref} doesn't have` });
@@ -349,8 +372,9 @@ function linkUnits(set: UnitSet) {
   const error = (unit: Unit, where: string, message: string) => unit.issues.push({ level: 'error', at: where || undefined, message });
 
   const kinds = new Map<string, Set<UnitKind>>();
-  for (const u of units) kinds.set(u.id, (kinds.get(u.id) ?? new Set()).add(u.kind));
-  for (const u of units) if (kinds.get(u.id)!.size > 1) error(u, 'kind', `${u.id} is a professional in some versions and a profile in others: an id names one kind of unit`);
+  const settled = units.filter((u) => !unsettled.has(u));
+  for (const u of settled) kinds.set(u.id, (kinds.get(u.id) ?? new Set()).add(u.kind));
+  for (const u of settled) if (kinds.get(u.id)!.size > 1) error(u, 'kind', `${u.id} is a professional in some versions and a profile in others: an id names one kind of unit`);
 
   // What each professional knows: its own ids and the ones it inherits.
   const known = new Map<Unit, { units: Set<string>; ids: Set<string> }>();
@@ -484,6 +508,13 @@ export interface LoadOptions {
   labels?: { catalog?: string; project?: string };
   /** Names no unit id may start with, beyond core and lore: the policies' names. */
   reserved?: Iterable<string>;
+  /**
+   * The names of the policies in the project's lore/policies/. The
+   * project's own units can't use one. A catalog unit that does is set
+   * aside, because in this project its ids would read as the policy's, and
+   * only the owner can rename the policy.
+   */
+  projectPolicies?: Iterable<string>;
 }
 
 const slash = (p: string) => p.split(path.sep).join('/');
@@ -491,6 +522,7 @@ const slash = (p: string) => p.split(path.sep).join('/');
 /** Read and check every unit under the two roots. Reading the same files always gives the same result. */
 export function loadUnits(options: LoadOptions): UnitSet {
   const reserved = new Set([...RESERVED, ...(options.reserved ?? [])]);
+  const ownPolicies = new Set([...(options.projectPolicies ?? [])].filter((name) => !reserved.has(name)));
   const units: Unit[] = [];
   const problems: UnitSet['problems'] = [];
   const roots = [
@@ -498,7 +530,27 @@ export function loadUnits(options: LoadOptions): UnitSet {
     ['catalog', options.catalogDir, options.labels?.catalog],
   ] as const;
   for (const [origin, dir, label] of roots) {
-    if (dir && existsSync(dir) && statSync(dir).isDirectory()) walkRoot(dir, origin, label ?? slash(path.resolve(dir)), reserved, { units, problems });
+    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) continue;
+    const shown = label ?? slash(path.resolve(dir));
+    if (origin === 'project') {
+      walkRoot(dir, origin, shown, new Set([...reserved, ...ownPolicies]), { units, problems });
+      continue;
+    }
+    const found: Unit[] = [];
+    walkRoot(dir, origin, shown, reserved, { units: found, problems });
+    const setAside = new Set<string>();
+    for (const u of found) {
+      const first = u.id.split('/')[0];
+      if (!ownPolicies.has(first)) units.push(u);
+      else if (!setAside.has(u.id)) {
+        setAside.add(u.id);
+        problems.push({
+          level: 'warning',
+          where: `${shown}/${u.id}/`,
+          message: `this project has its own policy named ${first}, so here ${u.id}'s ids would read as that policy's: LORE leaves it out. Rename the policy to hire ${u.id}`,
+        });
+      }
+    }
   }
   units.sort(byUnit);
   const byRef = new Map<string, Unit>();
@@ -562,6 +614,7 @@ export function loadRepoUnits(options: { repo: string; catalogDir: string; suite
   const projectDir = path.join(root, 'lore', 'profiles');
   const project = root === here ? 'lore/profiles' : slash(projectDir);
   const labels = { catalog: slash(path.resolve(options.catalogDir)), project };
-  const reserved = [...(options.suiteDir ? policyNames(path.join(options.suiteDir, 'policies')) : []), ...policyNames(path.join(root, 'lore', 'policies'))];
-  return { ...loadUnits({ catalogDir: options.catalogDir, projectDir, labels, reserved }), root, projectDir, labels };
+  const reserved = options.suiteDir ? policyNames(path.join(options.suiteDir, 'policies')) : [];
+  const projectPolicies = policyNames(path.join(root, 'lore', 'policies'));
+  return { ...loadUnits({ catalogDir: options.catalogDir, projectDir, labels, reserved, projectPolicies }), root, projectDir, labels };
 }

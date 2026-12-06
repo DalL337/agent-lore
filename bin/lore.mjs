@@ -547,7 +547,7 @@ async function profile() {
     for (const line of server.describeList(set, set.labels)) console.log(line);
     return;
   }
-  const { lines, failed } = server.describeValidation(set, names.length ? names.map(find) : undefined);
+  const { lines, failed } = server.describeValidation(set, names.length ? [...new Set(names.map(find))] : undefined);
   for (const line of lines) console.log(line);
   if (failed) process.exit(1);
 }
