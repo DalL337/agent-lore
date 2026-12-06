@@ -479,6 +479,58 @@ through slice 6's own research workflow, one profile at a time, and ship
 as catalog content in 0.4.1 or similar. Content that needs no schema change
 needs no new feature release.
 
+## Slice notes
+
+> **Addendum (2026-12-05, slice 1: format and validation).** Built on
+> branch `feat/profile-format`. These choices go beyond the plan above and
+> don't change any decision:
+>
+> - **Layout.** A unit lives in `<id>/<version>/`. The version folder is
+>   recognized by its semver name, and the manifest's file name decides
+>   the kind. A unit holds its manifest and its document, nothing else.
+>   `.DS_Store` is skipped. Any other hidden file is refused, since LORE
+>   would neither read nor hash it, and so are links, subfolders and other
+>   files.
+> - **Digest** (`hud/server/profiles/digest.ts`): SHA-256 over the unit's
+>   files in name order, each framed by its name and length. JSON is hashed
+>   in canonical form (sorted keys, no spacing), and other text with LF
+>   endings and no BOM. Layout and line endings never read as an edit.
+> - **One id space per unit.** Requirements, deliverables, reviews,
+>   parameters and validators all take `<unit id>:<name>`. An id that
+>   belongs to a base is refused anywhere but `raise` and `parameters`.
+>   Declaring an inherited parameter again is how a specialization narrows
+>   it. Its bounds carry down the chain, so a later specialization can't
+>   widen a bound that an intermediate one left out (a test covers that
+>   case, reproduced against the first draft). Narrowing can't leave a
+>   range that no value fits, and it can't reword the parameter's text.
+> - **Reserved ids** (semantics 8, done here rather than in slice 2): a
+>   unit id's first segment can't be `core`, `lore`, or any policy's name,
+>   whether from the suite or from the project's own `lore/policies/`.
+> - **What a reviewer can't see is refused:** a key written twice in one
+>   JSON object (JSON keeps only the last), and invisible characters in a
+>   manifest or a document, which covers direction overrides, zero-width
+>   marks and Unicode tag characters. They're refused whether written
+>   directly or as JSON escapes, which parsing turns into the real
+>   characters. This narrows the "injected text that a reviewer misses"
+>   gap in *Trust boundaries*; it doesn't close it.
+> - **`requires`**, checked here rather than left to slice 2: a profile it
+>   requires must exist, be valid, and not require its way back in a
+>   circle.
+> - **Precedence.** When both the project and the catalog hold a version,
+>   the project's copy is the one used. `lore profile show` says whether
+>   the two copies differ.
+> - **Schema shapes the plan left open:** `reviews` on a professional is
+>   `{ id, text, by: owner | peer }`. A conflict is `{ with, note }`. A
+>   builtin check takes `args` (`file-exists: path`, `glob-matches: glob`,
+>   `json-valid: path`, `heading-present: path, heading`), and each value
+>   can be `param:<id>`, naming a parameter of the matching type (a glob
+>   for `glob`, a string otherwise). A source needs a `url` (with `retrieved`) or a
+>   repository `path`. A validator declares `command`, `inputs` and
+>   `permissions { network, writes }`.
+> - **D6 as built:** `qa@1.0.0` and `designer@1.0.0` in `suite/catalog/`.
+>   Each requirement cites LORE's own policies by repository path; nothing
+>   cites an outside source.
+
 ## Brief acceptance criteria → where they're shown
 
 | Brief §12 criterion | Slice / test |

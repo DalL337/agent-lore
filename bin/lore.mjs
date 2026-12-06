@@ -8,6 +8,7 @@
 //   lore uninstall  [--repo <path>] [--dry-run] [--all [--yes]]
 //   lore connect    [claude|codex] [--repo <path>]
 //   lore memory     seed|check <memory-dir> [--repo <path>]
+//   lore profile    list|show <id>[@<version>]|validate [<id>…] [--repo <path>]
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
 //   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground]
 //   lore hud status [--repo <path>] [--data <dir>]
@@ -19,6 +20,8 @@
 // hud/server/init.ts), and wires the agents it finds (hud/server/agents.ts);
 // `lore sync` regenerates what it generated after lore/LORE.md changes;
 // `lore check` reports drift and exits 1; `lore connect` wires another agent.
+// `lore profile` reads profiles and professionals from LORE's catalog and
+// lore/profiles/ (hud/server/profiles/); `validate` exits 1 on an error.
 // `lore session` is what the agents' hooks run: it keeps those files current,
 // starts the HUD, and prints the brief.
 // `lore hud` runs the HUD in the background (one per repository) and opens
@@ -518,6 +521,38 @@ async function memory() {
 }
 
 /**
+ * `lore profile list|show|validate`: the profiles and professionals this
+ * repository can see, in LORE's catalog and its own lore/profiles/. Read
+ * only: nothing is hired, approved or written here.
+ */
+async function profile() {
+  const server = await loadServer();
+  const [action = 'list', ...names] = positionals;
+  if (!['list', 'show', 'validate'].includes(action)) fail(`unknown profile command "${action}": use list, show <id>, or validate [<id>…]`);
+  let set;
+  try {
+    set = server.loadRepoUnits({ repo: target().repo, catalogDir: path.join(root, 'suite', 'catalog'), suiteDir });
+  } catch (err) {
+    fail(err.message);
+  }
+  const find = (name) =>
+    server.lookupUnit(set, name) ?? fail(`no profile or professional "${name}" in ${set.labels.project}/ or LORE's catalog; \`lore profile list\` shows what there is`);
+  if (action === 'show') {
+    if (names.length !== 1) fail('usage: lore profile show <id>[@<version>]');
+    for (const line of server.describeUnit(find(names[0]), set)) console.log(line);
+    return;
+  }
+  console.log(`LORE ${version} · profile ${action} · ${nameOf(server, set.root)}`);
+  if (action === 'list') {
+    for (const line of server.describeList(set, set.labels)) console.log(line);
+    return;
+  }
+  const { lines, failed } = server.describeValidation(set, names.length ? names.map(find) : undefined);
+  for (const line of lines) console.log(line);
+  if (failed) process.exit(1);
+}
+
+/**
  * The agents' session-start hook. Keeps LORE's generated files current,
  * starts the HUD (unless config.json says "autostart": false), and prints the
  * brief, which the agent reads. It must never fail or stall a session, so
@@ -710,6 +745,7 @@ const USAGE = `lore ${version}
   lore uninstall  remove what init added; keeps your adapted lore/ and board unless --all (journals always stay)
   lore connect    wire an agent: lore connect claude · lore connect codex (alone: which are wired)
   lore memory     lore memory seed <dir>: shape Claude Code's memory folder as LORE's hub (check: verify it)
+  lore profile    the profiles and professionals here and in LORE's catalog: list · show <id> · validate (exit 1 on an error)
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
   lore hud status say whether this repository's HUD is running, and where
@@ -735,6 +771,8 @@ if (command === 'init' || command === 'sync') {
   await connect();
 } else if (command === 'memory') {
   await memory();
+} else if (command === 'profile') {
+  await profile();
 } else if (command === 'session') {
   await session();
 } else if (command === 'worktree') {
