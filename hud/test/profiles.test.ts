@@ -180,7 +180,11 @@ test('characters nobody can see are refused in a manifest or a document', async 
     ['a presentation selector after a letter', `Fixes keep${String.fromCodePoint(0xfe0f)} their reproduction.`],
     ['a run of presentation selectors', `Fixes keep their reproduction ${String.fromCodePoint(0x2764, 0xfe0f, 0xfe0f, 0xfe0f)}`],
     ['a joiner between letters', `Fixes ke${String.fromCodePoint(0x200d)}ep their reproduction.`],
+    ['a C1 control', `Fixes keep${String.fromCodePoint(0x9b)} their reproduction.`],
   ];
+  // JSON can only hold an escape character as an escape (below); a document can hold it as it is.
+  const esc = await units({ 'tester/1.0.0': { manifest: tester(), doc: `# Tester\n\nDone.${String.fromCodePoint(0x1b)}[2K${String.fromCodePoint(0x1b)}[1A\n` } });
+  refused(unit(load(esc), 'tester@1.0.0'), /^ROLE\.md: holds a character nobody can see \(U\+001B on line 3\)/);
   for (const [name, text] of sneaky) {
     const manifest = { ...tester(), requirements: [{ id: 'tester:runs', level: 'must', text, check: 'evidence', basis: 'assumption' }] };
     const inManifest = await units({ 'tester/1.0.0': { manifest } });
@@ -212,6 +216,8 @@ test('characters nobody can see are refused in a manifest or a document', async 
       /^requirements\[0\]\.text: holds a character nobody can see \(U\+E0100, written as an escape\)/,
     ],
     ['a zero-width space in a key', (j) => j.replace(title, `${title}, "ti${B}u200Btle": "x"`), /^ti.tle: holds a character nobody can see \(U\+200B, written as an escape\)/],
+    ['an escape sequence in the title', (j) => j.replace(title, `"title": "Tester${B}u001b[2K"`), /^title: holds a character nobody can see \(U\+001B, written as an escape\)/],
+    ['a carriage return in the title', (j) => j.replace(title, `"title": "Tester${B}rApproved"`), /^title: holds a character nobody can see \(U\+000D, written as an escape\)/],
   ];
   for (const [name, edit, pattern] of escapes) {
     const text = edit(JSON.stringify(tester(), null, 2));

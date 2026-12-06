@@ -10,7 +10,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { applyPlan, checkRepo, describePlan, InitError, pending, planInit, rebaseLinks, removeBlock, upsertBlock, type InitOptions, type InitPlan } from '../server/init.ts';
+import { activate, approve, review, type Gate } from '../server/profiles/lifecycle.ts';
+import { loadRepoUnits } from '../server/profiles/units.ts';
 import { cleanup, emptyRepo } from './helpers.ts';
+import { CATALOG } from './profile-fixtures.ts';
 
 after(cleanup);
 
@@ -315,4 +318,47 @@ test('marked blocks: added once, replaced in place, removed cleanly', () => {
   assert.equal(removeBlock(add, '# >', '# <'), 'mine\n');
   assert.equal(removeBlock(`${add}after\n`, '# >', '# <'), 'mine\n\nafter\n');
   assert.equal(upsertBlock(null, '# >', '# <', 'x'), '# >\nx\n# <\n');
+});
+
+test('profiles: with no lock the generated files stay byte-identical; a lock adds the staff block, and check catches drift', async () => {
+  const dir = await repo({ 'README.md': '# app\n' });
+  installClean(dir);
+  const generated = async () => ({ agents: await read(dir, 'AGENTS.md'), claude: await read(dir, 'CLAUDE.md') });
+  const before = await generated();
+  const checked = () => checkRepo({ cwd: dir, suiteDir: SUITE }).problems.join('\n');
+
+  // Hired and reviewed, not yet activated: project.json and a ledger, no lock.
+  const profiles = path.join(dir, 'lore', 'profiles');
+  await mkdir(path.join(profiles, 'team', '1.0.0'), { recursive: true });
+  const team = { schema: 1, kind: 'profile', id: 'team', version: '1.0.0', title: 'Team', staff: [{ role: 'qa', professional: 'qa@1.0.0', scope: { paths: ['src/**'] } }] };
+  await writeFile(path.join(profiles, 'team', '1.0.0', 'profile.json'), JSON.stringify(team));
+  await writeFile(path.join(profiles, 'team', '1.0.0', 'PROFILE.md'), '# Team\n');
+  await writeFile(path.join(profiles, 'project.json'), JSON.stringify({ schema: 1, profiles: ['team@1.0.0'] }));
+  const set = () => loadRepoUnits({ repo: dir, catalogDir: CATALOG, suiteDir: SUITE });
+  const agent: Gate = { terminal: false, ask: async () => assert.fail('never asked') };
+  assert.equal((await review({ set: set(), gate: agent }, 'team@1.0.0', { by: 'codex', verdict: 'pass' })).ok, true);
+  assert.ok(existsSync(path.join(profiles, 'ledger.jsonl')));
+  assert.equal(pending(planInit({ cwd: dir, suiteDir: SUITE, sync: true })), false, 'no lock: nothing to regenerate');
+  assert.deepEqual(await generated(), before, 'byte-identical');
+  assert.equal(checked(), '');
+
+  // The owner activates: the files gain the staff block after LORE, which is unchanged.
+  const owner: Gate = { terminal: true, ask: async (q) => /Type "([^"]+)"/.exec(q)![1] };
+  assert.equal((await approve({ set: set(), gate: owner }, [])).ok, true);
+  assert.equal((await activate({ set: set(), gate: owner })).ok, true);
+  assert.match(checked(), /AGENTS\.md is out of date/);
+  run(dir, { sync: true });
+  const after = await generated();
+  assert.ok(after.agents.startsWith(before.agents.trimEnd()), 'LORE itself unchanged');
+  assert.match(after.agents, /\n\n## Hired staff\n\nThe owner activated this staff on \d{4}-\d{2}-\d{2} \(`lore\/profiles\/lock\.json`\): team@1\.0\.0\./);
+  assert.match(after.agents, /\n- \*\*qa\*\* \(team@1\.0\.0\): qa@1\.0\.0 · paths src\/\*\*\n/);
+  assert.match(after.claude, /^@lore\/LORE\.md\n\n## Hired staff\n/m);
+  assert.equal(checked(), '');
+  assert.equal(status(dir), '', 'lore/profiles/ stays private, like the rest of lore/');
+
+  // Drift: an edit after approval fails check, and the block marks the role.
+  await writeFile(path.join(profiles, 'qa', '1.0.0', 'ROLE.md'), '# QA, loosened\n');
+  assert.match(checked(), /qa@1\.0\.0 changed since the owner approved it/);
+  run(dir, { sync: true });
+  assert.match(await read(dir, 'AGENTS.md'), /qa@1\.0\.0 · paths src\/\*\* · \*\*changed since the owner approved it/);
 });

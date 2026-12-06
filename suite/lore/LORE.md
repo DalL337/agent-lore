@@ -24,7 +24,11 @@ Order of authority:
    below.
 3. **`lore/policies/*`** — scoped procedures. Mandatory when a dispatch row
    matches the task; they own execution detail within their scope.
-4. **Agent judgment** — governs everything the above does not. Judgment is
+4. **Hired staff requirements, as locked** — the roles the owner activated
+   in `lore/profiles/lock.json`, listed under *Hired staff* in the agents'
+   generated instruction files. Within a role's scope they add to the
+   policies and never override them.
+5. **Agent judgment** — governs everything the above does not. Judgment is
    not a fallback of last resort; it is the default state of an
    ungoverned scope, and the source of every future rule (§3).
 

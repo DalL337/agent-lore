@@ -13,6 +13,9 @@ import { boardIgnored, defaultPortFor, display, listPolicies, resolveConfig, typ
 import { createHudServer } from './http.ts';
 import { clearInstance, getJson, liveInstance, stopInstance, writeInstance, type HudInstance } from './instance.ts';
 import { createJournalIndex } from './journals.ts';
+import { ownerActs } from './profiles/lifecycle.ts';
+import { lockStatus } from './profiles/lock.ts';
+import { readProject } from './profiles/project.ts';
 import { createRepoState } from './repo.ts';
 
 export { getJson, resolveConfig, type HudConfig, type HudInstance };
@@ -23,6 +26,7 @@ export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
 export { describeList, describeResolution, describeUnit, describeValidation } from './profiles/describe.ts';
 export { readProject } from './profiles/project.ts';
 export { resolve as resolveProfiles } from './profiles/resolve.ts';
+export { activate, approve, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
 
 export interface StartOptions {
   repo: string;
@@ -132,6 +136,44 @@ export async function startHud(options: StartOptions): Promise<RunningHud> {
 }
 
 const MAX_TITLES = 6;
+const MAX_ROLES = 6;
+const MAX_ACTS = 4;
+
+/**
+ * The hired staff in a few lines: the roles the owner activated, what
+ * changed since (drift, suspensions), and the owner's recent acts, so an
+ * approval never goes unseen (docs/plans/profile-system.md, Trust
+ * boundaries). Nothing when nothing is hired.
+ */
+function staffLines(config: HudConfig, cli: string): string[] {
+  const root = existsSync(path.join(config.repoRoot, 'lore', 'profiles')) ? config.repoRoot : config.mainRoot;
+  const status = lockStatus(root);
+  const lock = status.file.lock;
+  const out: string[] = [];
+  if (lock?.roles.length) {
+    const roles = lock.roles.slice(0, MAX_ROLES).map((r) => `${r.role} (${r.professional})`);
+    const more = lock.roles.length > MAX_ROLES ? ` · +${lock.roles.length - MAX_ROLES}` : '';
+    out.push(
+      `Staff (lore/profiles/lock.json, activated ${lock.activated.slice(0, 10)}): ${roles.join(' · ')}${more}. Before working in a role's scope, read its requirements: \`${cli} profile show <professional>\`.`,
+    );
+  } else if (!status.file.exists) {
+    const project = readProject(status.projectDir, status.label, []);
+    const hired = project.config?.profiles ?? [];
+    if (hired.length) {
+      out.push(`Staff: none active yet. ${project.where} hires ${hired.join(', ')}; the owner approves and activates it (\`${cli} profile status\` shows what's waiting).`);
+    }
+  }
+  if (status.problems.length) {
+    const n = status.problems.length;
+    out.push(
+      `⚠ Staff: ${n} problem${n === 1 ? '' : 's'}, the first: ${clip(status.problems[0], 220)} (\`${cli} check\` lists them). Don't rely on the roles they touch until the owner settles them.`,
+    );
+  }
+  for (const s of status.suspended) out.push(`⚠ Suspended: ${s.ref}${s.note ? ` (${clip(s.note, 80)})` : ''}: its roles are blocked.`);
+  const acts = ownerActs(status.ledger, new Date());
+  if (acts.length) out.push(`Owner acts in the ledger, last 14 days: ${acts.slice(0, MAX_ACTS).join(' · ')}${acts.length > MAX_ACTS ? ` · +${acts.length - MAX_ACTS}` : ''}`);
+  return out;
+}
 const clip = (s: string, n = 52) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /**
@@ -208,6 +250,12 @@ export async function brief(options: { repo: string; data?: string; cli?: string
     }
   } catch {
     // The journal summary is a nicety; the board lines above are what matter.
+  }
+
+  try {
+    out.push(...staffLines(config, options.cli ?? 'lore'));
+  } catch {
+    // Read from lore/profiles/; `lore check` reports what's wrong there.
   }
 
   // Where the owner can see the board: the agent can point them at it, or start it.
