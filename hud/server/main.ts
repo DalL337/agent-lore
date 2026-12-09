@@ -26,7 +26,8 @@ export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
 export { describeList, describeResolution, describeUnit, describeValidation } from './profiles/describe.ts';
 export { readProject } from './profiles/project.ts';
 export { resolve as resolveProfiles } from './profiles/resolve.ts';
-export { activate, approve, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
+export { activate, approve, awaitingOwner, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
+export { describeStaffing, discover as discoverStaffing, hireChoices, hireHint, pickProfiles } from './profiles/staffing.ts';
 
 export interface StartOptions {
   repo: string;

@@ -647,6 +647,12 @@ function signal(r: Reader, value: unknown, where: string): Signal | undefined {
   for (const [key, v] of [['file', file], ['manifest', manifest]] as const) {
     if (v !== undefined && !repoPath(v)) r.error(field(where, key), `"${v}" ${INSIDE}`);
   }
+  if (manifest !== undefined && !manifest.endsWith('.json')) {
+    r.warn(
+      field(where, 'manifest'),
+      `LORE reads dependencies from JSON manifests only (the dependency lists of a package.json or composer.json), so this signal never matches: use { "file": "${manifest}" } instead`,
+    );
+  }
   if (r.errors() !== before) return undefined;
   return file !== undefined ? { file } : { manifest: manifest!, dependency: dependency! };
 }

@@ -449,6 +449,13 @@ test('a profile: its staff, scopes, reviews and parameters are checked against w
       `${name}: expected ${pattern}, got ${JSON.stringify(errors(u), null, 1)}`,
     );
   }
+  // Discovery reads dependencies from JSON manifests only: any other is said, not silently never matched.
+  const toml = await make({ signals: [{ manifest: 'Cargo.toml', dependency: 'bevy' }] });
+  assert.ok(ok(toml));
+  assert.deepEqual(
+    toml.issues.map((i) => `${i.at}: ${i.message}`),
+    ['signals[0].manifest: LORE reads dependencies from JSON manifests only (the dependency lists of a package.json or composer.json), so this signal never matches: use { "file": "Cargo.toml" } instead'],
+  );
 });
 
 test('requires: a profile it requires must be valid, and requiring can’t go in a circle', async () => {

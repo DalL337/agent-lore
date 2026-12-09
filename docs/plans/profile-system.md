@@ -694,6 +694,89 @@ needs no new feature release.
 >   the test environment has no pseudo-terminal. The logic behind them is
 >   tested through the gate.
 
+> **Correction (2026-12-08, the Codex check).** The owner ran the check
+> from inside Codex, and it printed `false`. Codex runs commands without a
+> terminal, the same as Claude Code, so the approval gate holds in both.
+> This is true of the Codex version checked; a harness can change how it
+> runs commands, which is why the ledger and the brief still show every
+> approval.
+
+> **Addendum (2026-12-08, slice 4: init staffing).** Built on branch
+> `feat/profile-init`. These choices go beyond the plan above and don't
+> change any decision:
+>
+> - **Gaps** (owner ruling, 2026-12-08). Init reports only the gaps it can
+>   prove: a role staffed by a base professional, one that extends
+>   nothing. Work that no profile declares a signal for can't be detected
+>   without a list of disciplines in core, which would put domain
+>   assumptions there. Init says so: "LORE sees only what a profile
+>   declares". Slice 6's hand-off step takes it up with the owner.
+> - **Evidence** is the files git lists: tracked, or untracked and not
+>   ignored. Untracked files count so that a repository with nothing
+>   committed yet still shows what it is. LORE's own folders (`lore/`,
+>   `.lore/`, `.research/`) never count. A file name is printed with any
+>   hidden or control character written as its code point.
+> - **Globs** (`hud/server/profiles/glob.ts`, for slice 5's scopes too)
+>   are anchored at the repository root: `*` and `?` within a name, `**`
+>   across folders, `{a,b}`, and `dir/` for everything under it. Matching
+>   is case-sensitive, and anything else is literal.
+> - **Dependency signals** read JSON manifests only: the keys of
+>   `dependencies`, `devDependencies`, `peerDependencies`,
+>   `optionalDependencies`, `require` and `require-dev`. A name anywhere
+>   else in the file doesn't count. `manifest` may be a glob (up to 50
+>   manifests are read). A manifest that's a link isn't followed, since it
+>   could point outside the repository. `lore profile validate` warns
+>   about a manifest that isn't JSON, and init reports a manifest it can't
+>   read.
+> - **A recommendation shows:**
+>   - the files behind each signal, a few of them named;
+>   - the signals nothing here bears out;
+>   - its staff and who reviews whom;
+>   - its gaps;
+>   - what's left to decide (a parameter without a value, an open
+>     conflict);
+>   - its `limitations`, as its assumptions;
+>   - anything that blocks it (errors, a suspended unit).
+>
+>   Each profile is resolved on its own to get these. Init offers each
+>   id's latest version without errors, the project's copy first, and
+>   never a profile that's already hired or locked.
+> - **Choosing.** At a terminal, and only when nothing is hired yet, init
+>   asks `? Hire:`. Core only comes first and is the default, then each
+>   recommended profile, "all recommended" when there's more than one, and
+>   "choose…" to name any profile. `--profiles` names them (`game` or
+>   `game@1.0.0`), `--core-only` says none, and giving both is an error.
+>   `--yes` and `--dry-run` never ask. Without a terminal and without a
+>   flag, init prints the `--profiles` command.
+> - **The selection is a plan change:** `lore/profiles/project.json`,
+>   after LORE's own copy, so an interrupted copy still resumes.
+>   `--dry-run` shows it and writes nothing. Init adds to an existing
+>   `project.json` and keeps the rest as the owner wrote it. It refuses one
+>   with errors, and sends a different version of a hired profile to
+>   `lore profile upgrade`.
+> - **After the plan:** at a terminal, init runs slice 3's `approve` and
+>   then `activate`, with their prompts, and regenerates the agents'
+>   files. Without a terminal, or with `--yes`, it says the profiles are
+>   selected and waiting for the owner, lists what's waiting (as `lore
+>   profile status` says it), and gives the commands. This happens only in
+>   the run that selected them. A later `lore init` reports the state and
+>   asks nothing.
+> - **A team's committed lock** is already active: a clone's init writes
+>   the staff block from it and asks nothing. That's the plan's "activates
+>   offline without prompting". Hires that are approved but not activated
+>   still wait for the owner at a terminal (the slice 3 ruling). A test
+>   covers a clone checked out with CRLF.
+> - **Uninstall** keeps `lore/profiles/` with the rest of the owner's
+>   `lore/`, unless `--all`, and its message now names it. `--all` leaves
+>   the repository byte for byte as it was (tested).
+> - **Fixed along the way:** LORE's marked blocks keep a file's own line
+>   endings. Before this, in a clone checked out with CRLF, `lore init`
+>   rewrote the `.gitignore` block of a shared install with LF endings,
+>   and git showed the file as modified.
+> - **Not covered by tests:** the `? Hire:` prompt and the owner's prompts
+>   after it at a real terminal, as in slice 3. Approval and activation
+>   are tested through the gate.
+
 ## Brief acceptance criteria → where they're shown
 
 | Brief §12 criterion | Slice / test |
