@@ -84,6 +84,17 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
  */
 const HIDDEN = /(?<!\p{Emoji})[\uFE0E\uFE0F]|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|(?![\u200D\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}|[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
 
+const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu');
+
+/**
+ * Text from the repository as it can be printed, such as a file's name:
+ * each hidden or control character written out as its code point, so it
+ * can't hide text or rewrite what's on the terminal.
+ */
+export function shown(text: string): string {
+  return text.replace(HIDDEN_ALL, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`);
+}
+
 /** The first hidden character in a text: its code point (`U+202E`) and where it is. */
 export function hiddenCode(text: string): { code: string; index: number } | null {
   const found = HIDDEN.exec(text);

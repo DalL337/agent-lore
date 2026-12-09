@@ -318,6 +318,13 @@ test('marked blocks: added once, replaced in place, removed cleanly', () => {
   assert.equal(removeBlock(add, '# >', '# <'), 'mine\n');
   assert.equal(removeBlock(`${add}after\n`, '# >', '# <'), 'mine\n\nafter\n');
   assert.equal(upsertBlock(null, '# >', '# <', 'x'), '# >\nx\n# <\n');
+
+  // A file checked out with CRLF (core.autocrlf) keeps CRLF: the block in it is unchanged to git, and removing it restores the file.
+  const crlf = upsertBlock('mine\r\n', '# >', '# <', 'one\ntwo');
+  assert.equal(crlf, 'mine\r\n\r\n# >\r\none\r\ntwo\r\n# <\r\n');
+  assert.equal(upsertBlock(crlf, '# >', '# <', 'one\ntwo'), crlf);
+  assert.equal(removeBlock(crlf, '# >', '# <'), 'mine\r\n');
+  assert.equal(removeBlock(`${crlf}after\r\n`, '# >', '# <'), 'mine\r\n\r\nafter\r\n');
 });
 
 test('profiles: with no lock the generated files stay byte-identical; a lock adds the staff block, and check catches drift', async () => {

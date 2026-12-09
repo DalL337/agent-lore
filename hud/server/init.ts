@@ -51,7 +51,10 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync,
 import path from 'node:path';
 import { AGENT_IDS, claudeHooks, codexHooks, hasLoreHooks, isAgentId, mainDirectories, mergeDirectories, mergeHooks, type AgentId, type HookEvents } from './agents.ts';
 import { git, mainWorktree } from './config.ts';
-import { lockStatus, staffBlock } from './profiles/lock.ts';
+import { lockStatus, PROFILES_DIR, staffBlock } from './profiles/lock.ts';
+import { PROJECT_FILE } from './profiles/project.ts';
+import { hireText, pickProfiles } from './profiles/staffing.ts';
+import { loadRepoUnits } from './profiles/units.ts';
 
 export interface InitOptions {
   /** Where the command was run; LORE installs at the main checkout's root. */
@@ -78,6 +81,15 @@ export interface InitOptions {
   defaultAgent?: AgentId;
   /** Claude's memory folder, once seeded (`lore memory seed`): turns on the memory guard hook. */
   claudeMemory?: string;
+  /**
+   * Profiles to hire (`lore init --profiles`, or the owner's choice at the
+   * Staffing step): ids, or id@version. They're added to
+   * lore/profiles/project.json, and nothing is active until the owner
+   * approves and activates them (profiles/lifecycle.ts).
+   */
+  profiles?: string[];
+  /** LORE's catalog (suite/catalog/ in the package), where `profiles` are looked up beside lore/profiles/. */
+  catalogDir?: string;
 }
 
 export type ChangeKind = 'create' | 'update' | 'remove' | 'unchanged' | 'skipped';
@@ -123,6 +135,8 @@ export interface InitPlan {
   prune: string[];
   /** What uninstall leaves, because it is the owner's. */
   kept: string[];
+  /** Profiles this plan adds to lore/profiles/project.json: selected, and waiting for the owner. */
+  hire: string[];
 }
 
 export class InitError extends Error {}
@@ -205,14 +219,25 @@ function findBlock(text: string, begin: string, end: string): [number, number] |
   return start >= 0 && stop >= 0 ? [start, stop + end.length] : null;
 }
 
-/** `text` with the marked block replaced, or appended after a blank line. */
+/**
+ * The line ending a text uses, from its first line: a committed file checked
+ * out with CRLF (core.autocrlf) keeps CRLF, so writing LORE's block into it
+ * doesn't read as a change to git.
+ */
+const eolOf = (text: string) => {
+  const first = text.indexOf('\n');
+  return first > 0 && text[first - 1] === '\r' ? '\r\n' : '\n';
+};
+
+/** `text` with the marked block replaced, or appended after a blank line, in the text's own line endings. */
 export function upsertBlock(text: string | null, begin: string, end: string, body: string): string {
-  const block = `${begin}\n${body.trimEnd()}\n${end}\n`;
   const current = text ?? '';
+  const eol = eolOf(current);
+  const block = `${begin}\n${body.trimEnd()}\n${end}\n`.replace(/\r?\n/g, eol);
   const at = findBlock(current, begin, end);
   if (at) return current.slice(0, at[0]) + block + current.slice(at[1]).replace(/^\r?\n/, '');
   if (!current.trim()) return block;
-  return `${current}${current.endsWith('\n') ? '' : '\n'}\n${block}`;
+  return `${current}${current.endsWith('\n') ? '' : eol}${eol}${block}`;
 }
 
 /** `text` without the marked block: exactly the text it was added to, when it was added at the end. */
@@ -221,8 +246,8 @@ export function removeBlock(text: string, begin: string, end: string): string {
   if (!at) return text;
   const before = text.slice(0, at[0]);
   const after = text.slice(at[1]).replace(/^\r?\n/, '');
-  // At the end, the blank line before the block was LORE's too: the one "\n" upsertBlock added.
-  return after ? before + after : /\r?\n\n$/.test(before) ? before.slice(0, -1) : before;
+  // At the end, the blank line before the block was LORE's too: the one line break upsertBlock added.
+  return after ? before + after : /\r?\n\r?\n$/.test(before) ? before.replace(/\r?\n$/, '') : before;
 }
 
 /** The owner's own text in a file LORE keeps a block in. */
@@ -337,6 +362,26 @@ function staffFor(here: string, main: string): string {
   } catch {
     return ''; // `lore check` reports what's wrong with the lock
   }
+}
+
+/**
+ * The profiles chosen at the Staffing step, added to project.json in the
+ * main checkout's lore/profiles/. That selects them; it activates nothing.
+ * After LORE's own copy in the plan, so an interrupted copy still resumes.
+ */
+function planHire(p: Planner, options: InitOptions): string[] {
+  if (!options.catalogDir) throw new InitError("--profiles: LORE's catalog wasn't given, so no profile can be looked up.");
+  const set = loadRepoUnits({ repo: p.main, catalogDir: options.catalogDir, suiteDir: options.suiteDir });
+  const { refs, problems } = pickProfiles(set, options.profiles ?? []);
+  if (problems.length) throw new InitError(`--profiles: ${problems.join('; ')}.`);
+  if (!refs.length) return [];
+  const hired = hireText(set, refs);
+  if ('problem' in hired) throw new InitError(`${hired.problem}.`);
+  const why = hired.added.length
+    ? `hires ${hired.added.join(', ')}: selected, and nothing is active until the owner approves and activates it`
+    : `already hires ${refs.join(', ')}`;
+  p.put(`${PROFILES_DIR}/${PROJECT_FILE}`, hired.text, why, { ignore: false });
+  return hired.added;
 }
 
 /**
@@ -686,8 +731,8 @@ function planBudget(p: Planner) {
   }
 }
 
-export function finish(p: Planner, rest: Pick<InitPlan, 'worktree' | 'notes' | 'installed' | 'sync' | 'commit' | 'agents' | 'runtime'>): InitPlan {
-  return { root: p.root, main: p.main, warnings: p.warnings, managed: [...p.managed].sort(), changes: p.changes, next: p.next, prune: [], kept: [], ...rest };
+export function finish(p: Planner, rest: Pick<InitPlan, 'worktree' | 'notes' | 'installed' | 'sync' | 'commit' | 'agents' | 'runtime'> & Partial<Pick<InitPlan, 'hire'>>): InitPlan {
+  return { root: p.root, main: p.main, warnings: p.warnings, managed: [...p.managed].sort(), changes: p.changes, next: p.next, prune: [], kept: [], hire: [], ...rest };
 }
 
 /** The main checkout: LORE itself, its settings and runtime, the agents' files and hooks, the ignore rules. */
@@ -703,6 +748,7 @@ export function planInit(options: InitOptions): InitPlan {
   const sync = options.sync ?? false;
   if (sync && !installed) throw new InitError('lore/LORE.md not found: run `lore init` first.');
   if (!installed) planCopy(p, options.suiteDir);
+  const hire = options.profiles?.length && !sync ? planHire(p, options) : [];
   const loreMd = rebaseLinks(readText(path.join(main, 'lore', 'LORE.md')) ?? readFileSync(path.join(options.suiteDir, 'LORE.md'), 'utf8'));
 
   // 2. The agents' instruction files.
@@ -738,7 +784,7 @@ export function planInit(options: InitOptions): InitPlan {
   const commit = options.commit === true || sharedMode(main);
   planIgnore(p, commit);
   planBudget(p);
-  return finish(p, { worktree: false, notes, installed, sync, commit, agents: wired, runtime });
+  return finish(p, { worktree: false, notes, installed, sync, commit, agents: wired, runtime, hire });
 }
 
 /**
@@ -855,7 +901,7 @@ export function describePlan(plan: InitPlan, dryRun = false): string[] {
   const lines = plan.notes.map((n) => `  note  ${n}`);
   const list = entries(plan);
   if (!plan.sync && !plan.worktree && !list.some((e) => e.path === 'lore/')) {
-    lines.push(`  ✓ ${pad('lore/')} already installed, and yours to adapt: init never changes it`);
+    lines.push(`  ✓ ${pad('lore/')} already installed, and yours to adapt: init leaves LORE's files in it as they are`);
   }
   for (const e of list) {
     // A copied folder (its group ends in /) says how many files moved.

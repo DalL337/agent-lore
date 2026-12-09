@@ -137,7 +137,8 @@ export function planUninstall(options: UninstallOptions): InitPlan[] {
       kept.push('lore/: committed to the repository, so it stays; remove it through git if you want it gone');
     } else if (changed.length && !all) {
       loreKept = true;
-      kept.push(`lore/: your adaptations of LORE (${changed.length} file${changed.length === 1 ? '' : 's'} changed or added); \`lore uninstall --all\` removes it too`);
+      const staff = files.some((rel) => rel.startsWith('profiles/')) ? ' and your staff (lore/profiles/: what you hired, and its ledger)' : '';
+      kept.push(`lore/: your adaptations of LORE${staff} (${changed.length} file${changed.length === 1 ? '' : 's'} changed or added); \`lore uninstall --all\` removes it too`);
     } else {
       for (const rel of files) p.drop(`lore/${rel}`, changed.length ? 'your adapted LORE (--all)' : 'LORE, as it was copied', 'lore/');
       for (const d of foldersOf(files.map((f) => `lore/${f}`), 'lore')) prune.add(d);

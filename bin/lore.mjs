@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // lore — LORE's command line.
 //
-//   lore init       [--repo <path>] [--dry-run] [--commit] [--agents <list>] [--yes] [--no-open]
+//   lore init       [--repo <path>] [--dry-run] [--commit] [--agents <list>] [--profiles <ids> | --core-only] [--yes] [--no-open]
 //   lore sync       [--repo <path>] [--dry-run]
 //   lore check      [--repo <path>]
 //   lore update     [--repo <path>] [--dry-run]
@@ -20,7 +20,10 @@
 //   lore session    [--repo <path>] [--agent <id>]   (the agents' session hook)
 //
 // `lore init` installs LORE into the repository, privately (see
-// hud/server/init.ts), and wires the agents it finds (hud/server/agents.ts);
+// hud/server/init.ts), wires the agents it finds (hud/server/agents.ts), and
+// offers the profiles the repository's files point to (the Staffing step,
+// hud/server/profiles/staffing.ts): choosing one selects it, and the owner
+// approves and activates it at a terminal;
 // `lore sync` regenerates what it generated after lore/LORE.md changes;
 // `lore check` reports drift and exits 1; `lore connect` wires another agent.
 // `lore profile` reads profiles and professionals from LORE's catalog and
@@ -46,6 +49,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const self = fileURLToPath(import.meta.url);
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const suiteDir = path.join(root, 'suite', 'lore');
+const catalogDir = path.join(root, 'suite', 'catalog');
 const [command, ...args] = process.argv.slice(2);
 if (Number(process.versions.node.split('.')[0]) < 20) {
   console.error(`lore: needs Node 20 or later (this is ${process.version})`);
@@ -71,7 +75,7 @@ function cliFor(server, repo) {
   }
 }
 
-const VALUED = new Set(['--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to']);
+const VALUED = new Set(['--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to', '--profiles']);
 const positionals = args.filter((a, i) => !a.startsWith('--') && !VALUED.has(args[i - 1]));
 const flag = (name) => args.includes(name);
 function option(name) {
@@ -325,7 +329,7 @@ async function askDefault(server, ids) {
 
 function plan(server, options) {
   try {
-    return server.planInit({ cwd: target().repo, suiteDir, packageDir: root, ...options });
+    return server.planInit({ cwd: target().repo, suiteDir, packageDir: root, catalogDir, ...options });
   } catch (err) {
     fail(err.message);
   }
@@ -341,18 +345,111 @@ function carryOut(server, planned) {
   return changed;
 }
 
+/**
+ * `lore init`'s Staffing step: what the repository shows against the signals
+ * profiles declare, then the profiles to hire. --profiles names them,
+ * --core-only says none, and at a terminal the owner chooses, core only by
+ * default. --yes never hires anything. Returns the names chosen; the plan
+ * checks them and adds them to lore/profiles/project.json.
+ */
+async function staffing(server, main) {
+  const listed = option('--profiles');
+  let set;
+  try {
+    set = server.loadRepoUnits({ repo: main, catalogDir, suiteDir });
+  } catch (err) {
+    if (listed !== undefined) fail(err.message);
+    console.log(`Staffing: skipped (${err.message}).\n`);
+    return [];
+  }
+  const found = server.discoverStaffing(set);
+  for (const line of server.describeStaffing(found)) console.log(line);
+  let chosen = [];
+  if (flag('--core-only')) console.log('  Core only, as --core-only asks: nothing hired.');
+  else if (listed !== undefined) {
+    chosen = listed.split(',').map((s) => s.trim()).filter(Boolean);
+    if (!chosen.length) fail('--profiles needs at least one profile id, like game or game@1.0.0 (or --core-only for none)');
+  } else {
+    const choices = server.hireChoices(found);
+    if (choices.length && !flag('--yes') && !flag('--dry-run') && process.stdin.isTTY && process.stdout.isTTY) chosen = await askHire(server, set, choices);
+    else {
+      const hint = server.hireHint(found);
+      if (hint) console.log(hint);
+    }
+  }
+  console.log('');
+  return chosen;
+}
+
+/** The owner picks what to hire: core only (the default), a recommended profile, or any they name. */
+async function askHire(server, set, choices) {
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const menu = choices.map((c, i) => `[${i + 1}] ${c.label}`).join('  ');
+    const answer = (await rl.question(`? Hire: ${menu}  (Enter: 1) `)).trim();
+    const n = Number(answer || '1');
+    const choice = choices[Number.isInteger(n) && n >= 1 && n <= choices.length ? n - 1 : 0];
+    if (choice.refs) return choice.refs;
+    for (;;) {
+      const typed = (await rl.question('? Profiles to hire, separated by commas (`lore profile list` shows them; Enter: core only): ')).trim();
+      if (!typed) return [];
+      const { refs, problems } = server.pickProfiles(set, typed.split(','));
+      if (!problems.length) return refs;
+      for (const p of problems) console.log(`  ✗ ${p}`);
+    }
+  } finally {
+    rl.close();
+  }
+}
+
+/**
+ * Once init has selected profiles: the owner, at a terminal, approves and
+ * activates them now, through `lore profile`'s own acts and prompts.
+ * Anywhere else (an agent's shell, a script, --yes), they wait for the
+ * owner, and init says what's waiting and the commands.
+ */
+async function ownerStaffing(server, main, hired) {
+  const load = () => server.loadRepoUnits({ repo: main, catalogDir, suiteDir });
+  const gate = ownerGate();
+  console.log('');
+  if (!gate.terminal || flag('--yes')) {
+    console.log(`Staffing: ${hired.join(', ')} selected, waiting for the owner. Until it's approved and activated, work runs on LORE's core rules.`);
+    for (const line of server.awaitingOwner(load()).lines) console.log(line);
+    console.log('Owner, at a terminal: `lore profile approve`, then `lore profile activate`.');
+    return;
+  }
+  const approved = await server.approve({ set: load(), gate }, []);
+  for (const line of approved.lines) console.log(line);
+  if (!server.awaitingOwner(load()).ready) {
+    console.log("Not activated: `lore profile status` shows what's still waiting, and `lore profile activate` puts it to work once it's ready. Until then, work runs on LORE's core rules.");
+    return;
+  }
+  console.log('');
+  const activated = await server.activate({ set: load(), gate });
+  for (const line of activated.lines) console.log(line);
+  if (activated.regenerate) regenerate(server, main);
+}
+
 /** `lore init`, or `lore sync` (regenerate only). */
 async function install(sync) {
   const server = await loadServer();
   const dryRun = flag('--dry-run');
   const { ids, found } = sync ? { ids: undefined, found: null } : chooseAgents(server);
-  let planned = plan(server, { commit: flag('--commit'), sync, agents: ids });
+  if (!sync && option('--profiles') !== undefined && flag('--core-only')) fail('--profiles and --core-only say opposite things: give one of them');
+  const first = { commit: flag('--commit'), sync, agents: ids };
+  let options = first;
+  let planned = plan(server, options);
   console.log(`LORE ${version} · ${sync ? 'sync' : 'init'} · ${nameOf(server, planned.root)}${dryRun ? ' · dry run: nothing is written' : ''}`);
   if (found) console.log(foundLine(found));
   if (!sync && planned.agents.length && !server.isAgentId(settingsOf(planned.root).agent)) {
-    const defaultAgent = await askDefault(server, planned.agents);
-    planned = plan(server, { commit: flag('--commit'), agents: ids, defaultAgent });
+    options = { ...options, defaultAgent: await askDefault(server, planned.agents) };
   }
+  if (!sync) {
+    const profiles = await staffing(server, planned.main);
+    if (profiles.length) options = { ...options, profiles };
+  }
+  if (options !== first) planned = plan(server, options);
   let changed = carryOut(server, planned);
   // Linked worktrees: sync refreshes them all; init sets up the one it ran in
   // (git's hook does the ones made from now on).
@@ -385,6 +482,7 @@ async function install(sync) {
   if (changed && !dryRun && !sync) {
     console.log(`Next: adapt lore/LORE.md and lore/policies/ to this repository (then \`lore sync\`); \`${hudLauncher}\` opens the board.`);
   }
+  if (!sync && !dryRun && planned.hire.length) await ownerStaffing(server, planned.main, planned.hire);
   if (!sync && !dryRun) {
     if (changed && !flag('--no-open') && !process.env.CI) await openHud(server, planned.main);
     await handOff(server, planned.main, here);
@@ -823,7 +921,7 @@ async function uninstall() {
 
 const USAGE = `lore ${version}
 
-  lore init       install LORE in this repository, privately, wire the agents it finds, and hand off to the default one
+  lore init       install LORE in this repository, privately, wire the agents it finds, offer the profiles its files point to, and hand off to the default one
   lore sync       regenerate the files LORE generates, after editing lore/LORE.md
   lore check      report generated files that are missing or stale (exit 1)
   lore update     refresh LORE's runtime and generated files: run the new version (npx @dall337/lore@latest update)
@@ -846,7 +944,9 @@ const USAGE = `lore ${version}
   --dry-run      init, sync: list what would change and write nothing
   --commit       init: share lore/ through the repository (rules in .gitignore, not .git/info/exclude)
   --agents <ids> init: wire exactly these (claude,codex or none) instead of looking for them
-  --yes          init: take the defaults without asking (in a terminal, that starts the default agent) · uninstall --all: don't ask
+  --profiles <ids> init: select these profiles to hire (game, or game@1.0.0; comma-separated); the owner approves and activates them
+  --core-only    init: hire no profile, and don't ask
+  --yes          init: take the defaults without asking (never hires a profile; in a terminal, starts the default agent) · uninstall --all: don't ask
   --all          uninstall: also your adapted lore/ and the board (never journals)
   --data <dir>   keep the board and settings outside the repository (default <main checkout>/.lore)
   --port <n>     exact port (default: the repository's own stable port)

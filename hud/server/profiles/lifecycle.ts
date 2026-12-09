@@ -580,6 +580,42 @@ export function ownerActs(ledger: Ledger, now: Date, days = RECENT_DAYS): string
     });
 }
 
+interface Waiting {
+  /** What project.json hires. */
+  hired: string[];
+  /** Each unit waiting for the owner's approval and why, then whether it can be activated. */
+  lines: string[];
+  /** What project.json hires isn't the staff in the lock: there's something to activate. */
+  changed: boolean;
+  /** It resolves cleanly, and every unit it needs is approved and not suspended. */
+  ready: boolean;
+}
+
+function waitingFor(set: RepoUnits, s: State): Waiting {
+  const lock = s.status.file.lock;
+  const out: Waiting = { hired: s.project.config?.profiles ?? [], lines: [], changed: false, ready: false };
+  if (!s.project.exists || !s.project.config) return out;
+  const res = resolve(set, s.project);
+  const need = waiting(res, set, s.ledger);
+  const pending = need.unapproved.filter((u) => !lock?.units.some((l) => l.ref === u.ref && l.digest === u.digest));
+  if (pending.length) {
+    out.lines.push(`Waiting for the owner's approval (${s.project.where} hires them):`);
+    for (const u of pending) out.lines.push(`  ${u.ref} · ${shortDigest(u.digest)} · ${blockedApproval(set, s.ledger, u) ?? 'ready: `lore profile approve`'}`);
+  }
+  out.ready = res.clean && !pending.length && !need.suspended.length;
+  out.changed = !lock || !sameStaff(lock, lockFrom(res, new Map(res.units.map((u) => [u.digest, approvalOf(s.ledger, u.digest)?.hash ?? ''])), lock.activated));
+  if (out.changed) {
+    if (out.ready) out.lines.push(`Ready to activate: what ${s.project.where} hires is approved (\`lore profile activate\`, the owner, at a terminal).`);
+    else if (!res.clean) out.lines.push(`${s.project.where} doesn't resolve cleanly: \`lore profile resolve\` shows why.`);
+  }
+  return out;
+}
+
+/** What project.json hires that the owner hasn't activated yet, as `lore profile status` says it (`lore init`, after selecting profiles). */
+export function awaitingOwner(set: RepoUnits): Waiting {
+  return waitingFor(set, stateOf(set));
+}
+
 /** `lore profile status`: the lock, its roles and units, what's waiting, and the ledger. */
 export function describeStatus(set: RepoUnits, now = new Date()): Outcome {
   const s = stateOf(set);
@@ -597,19 +633,7 @@ export function describeStatus(set: RepoUnits, now = new Date()): Outcome {
       lines.push(`  ${u.ref} · ${shortDigest(u.digest)}${c ? (c.now ? ` · now ${shortDigest(c.now)}, changed since approval` : ' · files gone') : ''}${held.has(u.ref) ? ' · suspended' : ''}`);
     }
   }
-  if (s.project.exists && s.project.config) {
-    const res = resolve(set, s.project);
-    const need = waiting(res, set, ledger);
-    const pending = need.unapproved.filter((u) => !lock?.units.some((l) => l.ref === u.ref && l.digest === u.digest));
-    if (pending.length) {
-      lines.push(`Waiting for the owner's approval (${s.project.where} hires them):`);
-      for (const u of pending) lines.push(`  ${u.ref} · ${shortDigest(u.digest)} · ${blockedApproval(set, ledger, u) ?? 'ready: `lore profile approve`'}`);
-    }
-    if (!lock || !sameStaff(lock, lockFrom(res, new Map(res.units.map((u) => [u.digest, approvalOf(ledger, u.digest)?.hash ?? ''])), lock.activated))) {
-      if (res.clean && !pending.length && !need.suspended.length) lines.push(`Ready to activate: what ${s.project.where} hires is approved (\`lore profile activate\`, the owner, at a terminal).`);
-      else if (!res.clean) lines.push(`${s.project.where} doesn't resolve cleanly: \`lore profile resolve\` shows why.`);
-    }
-  }
+  lines.push(...waitingFor(set, s).lines);
   const held = suspensions(ledger);
   const elsewhere = [...held.values()].filter((h) => !lock?.units.some((u) => u.ref === h.ref));
   for (const h of elsewhere) lines.push(`Suspended: ${h.ref} (${h.at.slice(0, 10)}, ${h.by}${h.note ? `: ${h.note}` : ''})`);

@@ -100,6 +100,11 @@ try {
     init.code === 0 && existsSync(path.join(scratch, 'lore', 'LORE.md')) && existsSync(path.join(scratch, 'AGENTS.override.md')) && clean(),
     init.code === 0 ? '' : init.out,
   );
+  check(
+    'lore init: the Staffing step says core only, with no profile to hire (the catalog ships professionals only)',
+    /^Staffing: core only\. No profile is available to hire yet/m.test(init.out) && !/\? Hire:/.test(init.out),
+    init.out.split('\n').find((l) => l.startsWith('Staffing')) ?? '',
+  );
   const again = run(scratch, 'init');
   check('lore init again changes nothing', again.code === 0 && /nothing changed/.test(again.out));
   check('lore check passes', run(scratch, 'check').code === 0);
@@ -284,6 +289,49 @@ try {
   await writeFile(path.join(webQa, 'professional.json'), JSON.stringify({ ...webManifest, remove: ['qa:evidence'] }, null, 2));
   const loose = launcher('profile', 'validate', 'qa/web');
   check('…one that tries to loosen qa fails validate (exit 1) and says why', loose.code === 1 && /✗ remove: isn't a field: nothing can remove, override or lower a requirement/.test(loose.out), loose.out.split('\n').slice(1, 3).join(' '));
+  await rm(path.join(wired, 'lore', 'profiles'), { recursive: true, force: true });
+
+  // Staffing in init: a profile the project wrote, whose signal this repository bears out. No terminal here, as in an agent's shell.
+  await writeProfile('site', { signals: [{ file: 'index.html' }], staff: [{ role: 'designer', professional: 'designer@1.0.0', scope: { paths: ['*.html'] } }] });
+  await writeFile(path.join(wired, 'index.html'), '<p>hi</p>\n');
+  execFileSync('git', ['-c', 'core.autocrlf=false', 'add', 'index.html'], { cwd: wired });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '-m', 'page'], { cwd: wired });
+  const offered = launcher('init', '--yes', '--no-open');
+  check(
+    'lore init: the Staffing step recommends the profile with its evidence and gap, and --yes hires nothing',
+    offered.code === 0 &&
+      /^ {2}site@1\.0\.0 · site · lore\/profiles\/site\/1\.0\.0\n {4}seen: index\.html\n {4}staff: designer \(designer@1\.0\.0\)\n {4}gap: designer is designer@1\.0\.0, a base professional/m.test(offered.out) &&
+      /Nothing hired: `lore init --profiles site` selects it/.test(offered.out) &&
+      !existsSync(path.join(wired, 'lore', 'profiles', 'project.json')),
+    offered.code === 0 ? '' : offered.out,
+  );
+  const contradict = launcher('init', '--profiles', 'site', '--core-only', '--no-open');
+  const professionalHired = launcher('init', '--profiles', 'designer', '--no-open');
+  check(
+    'lore init --profiles refuses a contradiction and a professional (exit 1), writing nothing',
+    contradict.code === 1 && /--profiles and --core-only say opposite things/.test(contradict.out) && professionalHired.code === 1 && /designer is a professional: a project hires profiles/.test(professionalHired.out) && clean(),
+    `${contradict.out.trim()} | ${professionalHired.out.trim().split('\n').pop()}`,
+  );
+  const selected = launcher('init', '--profiles', 'site', '--no-open');
+  const project = JSON.parse(await readFile(path.join(wired, 'lore', 'profiles', 'project.json'), 'utf8').catch(() => '{}'));
+  check(
+    'lore init --profiles without a terminal: selected in project.json, waiting for the owner, who is told the commands; git status stays empty',
+    selected.code === 0 &&
+      /✓ lore\/profiles\/project\.json +created: hires site@1\.0\.0: selected, and nothing is active until the owner approves and activates it/.test(selected.out) &&
+      /^Staffing: site@1\.0\.0 selected, waiting for the owner\./m.test(selected.out) &&
+      /^ {2}site@1\.0\.0 · sha256:[0-9a-f]{12} · was written or adapted here, so it needs an independent review/m.test(selected.out) &&
+      /^Owner, at a terminal: `lore profile approve`, then `lore profile activate`\.$/m.test(selected.out) &&
+      JSON.stringify(project.profiles) === '["site@1.0.0"]' &&
+      !existsSync(path.join(wired, 'lore', 'profiles', 'lock.json')) &&
+      clean(),
+    selected.code === 0 ? '' : selected.out,
+  );
+  const restated = launcher('init', '--no-open');
+  check(
+    'lore init again: it says what is hired and waiting, and asks nothing',
+    restated.code === 0 && /^Staffing: lore\/profiles\/project\.json hires site@1\.0\.0, not active yet/m.test(restated.out),
+    restated.out.split('\n').find((l) => l.startsWith('Staffing')) ?? restated.out,
+  );
   await rm(path.join(wired, 'lore', 'profiles'), { recursive: true, force: true });
 
   const listing = launcher('connect');
