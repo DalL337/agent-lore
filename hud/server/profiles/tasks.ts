@@ -3,8 +3,9 @@
 // kind against every active role's scope and writes .lore/tasks/<id>.json:
 // the roles that apply, each requirement, deliverable and review with its
 // status, the units pinned at their digests, and who produced the work. The
-// task then moves through `status`, `review`, `rescope`, `conflict` and
-// `migrate` to `close`, which refuses while any must is open. The HUD's
+// task then moves through `status`, `check` (LORE runs the built-in checks,
+// checks.ts), `review`, `rescope`, `conflict` and `migrate` to `close`, which
+// runs the checks again and refuses while any must is open. The HUD's
 // done-column refusal and lore/scripts/profile-check.mjs read the same
 // records.
 //
@@ -24,6 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { checkableFiles, runBuiltin } from './checks.ts';
 import { canonicalJson, normalizeText, shortDigest } from './digest.ts';
 import { globsOverlap } from './glob.ts';
 import { AGENT_ID, appendEntry, lockings, SAY_AGENT, suspensions, type Ledger, type Read } from './ledger.ts';
@@ -71,7 +73,7 @@ export interface TaskItem {
   sort: 'requirement' | 'deliverable' | 'obligation' | 'review';
   level: 'must' | 'should';
   text: string;
-  /** How it's settled: evidence, review, owner, builtin:<name>, validator:<id>. */
+  /** How it's settled: evidence, review, owner, builtin:<name> (LORE runs it), validator:<id>. */
   check: string;
   /** The unit it comes from; for a review, the role whose work it reviews. */
   from: string;
@@ -105,7 +107,7 @@ type Recorded = Pick<TaskItem, 'status' | 'evidence' | 'reason'>;
 export interface TaskEvent {
   at: string;
   by: string;
-  event: 'open' | 'rescope' | 'migrate' | 'status' | 'review' | 'conflict' | 'settle' | 'close';
+  event: 'open' | 'rescope' | 'migrate' | 'status' | 'check' | 'review' | 'conflict' | 'settle' | 'close';
   /** The statuses it set: every item's, for open, rescope and migrate. */
   set?: Record<string, Recorded>;
   as?: string;
@@ -479,11 +481,7 @@ function compose(staff: Staff, scope: Scope, by: string, earlier: TaskItem[] = [
       Object.assign(item, { status: 'blocked', reason: `${item.check.slice(10)} is an executable validator, and LORE runs none until it's trusted (D4)` });
       continue;
     }
-    if (item.check.startsWith('builtin:')) {
-      Object.assign(item, { status: 'blocked', reason: "this version of LORE doesn't run built-in checks yet, and a check that didn't run never counts as passing" });
-      continue;
-    }
-    // What someone set carries over; what LORE set (pending, a pinned block) is worked out again.
+    // What someone set carries over (a built-in check's result too, until it runs again); what LORE set (pending, a pinned block) is worked out again.
     const was = before.get(item.id);
     if (was && sameContent(was, item) && was.by !== undefined) {
       for (const k of ['status', 'evidence', 'reason', 'by', 'at'] as const) if (was[k] !== undefined) (item as unknown as Record<string, unknown>)[k] = was[k];
@@ -761,8 +759,39 @@ function changes(before: Pick<TaskRecord, 'roles' | 'items'>, after: Pick<TaskRe
   return lines;
 }
 
-const NEXT = (id: string) =>
-  `Each item's text: \`lore task show ${id}\`. Settle one: \`lore task status ${id} <item> satisfied --evidence <where it shows> --by <you>\`. A review: \`lore task review ${id} --as <role> --by <reviewer> --verdict pass\`. Then \`lore task close ${id}\`, before the card moves to Done.`;
+const NEXT = (r: TaskRecord) =>
+  `Each item's text: \`lore task show ${r.id}\`. Settle one: \`lore task status ${r.id} <item> satisfied --evidence <where it shows> --by <you>\`.${r.items.some(isBuiltin) ? ` LORE runs the built-in checks: \`lore task check ${r.id} --by <you>\`.` : ''} A review: \`lore task review ${r.id} --as <role> --by <reviewer> --verdict pass\`. Then \`lore task close ${r.id}\`, before the card moves to Done.`;
+
+const isBuiltin = (i: TaskItem) => i.check.startsWith('builtin:');
+
+/**
+ * Run the task's built-in checks in the checkout at `root` and record what
+ * each found: satisfied, with what it found as evidence, or failed, with it
+ * as the reason. Items the staff blocks, n/a and excepted ones are left as
+ * they are. One `check` event records the results that changed.
+ */
+function runChecks(r: TaskRecord, root: string, by: string, at: string): { ran: TaskItem[]; changed: TaskItem[] } {
+  const ran = r.items.filter((i) => isBuiltin(i) && !(i.status === 'blocked' && i.by === undefined) && i.status !== 'n/a' && i.status !== 'excepted');
+  if (!ran.length) return { ran, changed: [] };
+  const files = checkableFiles(root);
+  const changed: TaskItem[] = [];
+  for (const item of ran) {
+    const result = runBuiltin(item.check.slice('builtin:'.length), item.args ?? {}, root, files);
+    const status: Status = result.passed ? 'satisfied' : 'failed';
+    const said = `${item.check}: ${result.says}`;
+    if (item.status === status && (result.passed ? item.evidence : item.reason) === said) continue;
+    Object.assign(item, { status, by, at });
+    delete item.evidence;
+    delete item.reason;
+    if (result.passed) item.evidence = said;
+    else item.reason = said;
+    changed.push(item);
+  }
+  if (changed.length) record(r, { at, by, event: 'check', set: snapshot(changed) });
+  return { ran, changed };
+}
+
+const checkLine = (i: TaskItem) => `  ${MARK[i.status]} ${i.id}: ${i.status === 'satisfied' ? i.evidence : i.reason}`;
 
 // ── open ────────────────────────────────────────────────────────────
 
@@ -816,7 +845,7 @@ export async function open(act: TaskAct, opts: { id?: string; card?: string; pat
   writeTask(act.tasksDir, r);
 
   const held = suspensions(status.ledger);
-  const lines = [...compact(r, held, staff.lock), `Claim: append \`${claimSuffix(r)}\` to your CLAIM line (orchestration §2).`, NEXT(id)];
+  const lines = [...compact(r, held, staff.lock), `Claim: append \`${claimSuffix(r)}\` to your CLAIM line (orchestration §2).`, NEXT(r)];
   const reg = registry(set.root, by);
   if (reg && !reg.listed) lines.push(`! ${primaryOf(by)} isn't in ${reg.where}: register this session before you claim (memory §3). A review won't count from an id the registry doesn't list.`);
   lines.push(`Recorded: ${shown(act, file)}${card ? `, linked to card ${card}` : ''}.`);
@@ -879,6 +908,7 @@ export async function setStatus(act: TaskAct, id: string, itemId: string | undef
   if (to === 'satisfied') {
     if (item.check === 'review') return refuse(`${item.id} is settled by a review, not by whoever did the work: \`lore task review ${id} --as <role> --by <reviewer> --verdict pass\` (D2).`);
     if (item.check === 'owner') return refuse(`${item.id} is settled by the owner's review: \`lore task review ${id} --as <role> --by owner\`, at a terminal.`);
+    if (isBuiltin(item)) return refuse(`${item.id} is checked by ${item.check}, which LORE runs: \`lore task check ${id} --by <you>\` records what it finds. It can't be marked satisfied by hand.`);
     if (item.check !== 'evidence') return refuse(`${item.id} is checked by ${item.check}, which only LORE runs: it can't be marked satisfied by hand, since a check that didn't run never counts as passing.`);
     if (!evidence) return refuse('--evidence says where it shows: a journal, a PR, a file, or a check\'s output.');
     reason = undefined;
@@ -1102,6 +1132,36 @@ export async function conflict(act: TaskAct, id: string, opts: { ends: string[];
   };
 }
 
+// ── check ───────────────────────────────────────────────────────────
+
+/** `lore task check`: run the task's built-in checks here and record what they find. Fails when one fails. */
+export async function check(act: TaskAct, id: string, opts: { by?: string }): Promise<Outcome> {
+  const got = load(act, id);
+  if (!loaded(got)) return got;
+  const { r } = got;
+  const done = closedAlready(r);
+  if (done) return done;
+  const bad = byProblem(opts.by, act.gate);
+  if (bad) return refuse(bad);
+  const { ran, changed } = runChecks(r, act.here, opts.by!, timeOf(act));
+  if (!ran.length) {
+    const some = r.items.some(isBuiltin);
+    return { ok: true, lines: [`Task ${id} has ${some ? 'no built-in check open to run: the ones it has are blocked by the staff, n/a or excepted' : 'no built-in checks'}.`] };
+  }
+  if (changed.length) writeTask(act.tasksDir, r);
+  const failed = ran.filter((i) => i.status === 'failed').length;
+  const open = openFor(r, suspensions(lockStatus(act.set.root, act.set.labels.project).ledger));
+  return {
+    ok: failed === 0,
+    lines: [
+      `Ran ${ran.length} built-in check${ran.length === 1 ? '' : 's'} in this checkout:`,
+      ...ran.map(checkLine),
+      changed.length ? 'Recorded in the task.' : 'Nothing changed since they last ran.',
+      open.length ? `Task ${id}: ${open.length} open before it can close. \`lore task close\` runs the checks again.` : `Task ${id}: nothing open. \`lore task close ${id}\` runs the checks again and closes it.`,
+    ],
+  };
+}
+
 // ── close ───────────────────────────────────────────────────────────
 
 export async function close(act: TaskAct, id: string, opts: { by?: string }): Promise<Outcome> {
@@ -1112,11 +1172,15 @@ export async function close(act: TaskAct, id: string, opts: { by?: string }): Pr
   if (done) return done;
   const bad = byProblem(opts.by, act.gate);
   if (bad) return refuse(bad);
+  const at = timeOf(act);
+  // The checks run again, so the sealed record says what holds when it closes.
+  const checks = runChecks(r, act.here, opts.by!, at);
+  const ran = checks.ran.length ? [`Ran ${checks.ran.length} built-in check${checks.ran.length === 1 ? '' : 's'}:`, ...checks.ran.map(checkLine)] : [];
   const open = openFor(r, suspensions(lockStatus(act.set.root, act.set.labels.project).ledger));
   if (open.length) {
-    return refuse(`Task ${id} can't close: ${open.length} thing${open.length === 1 ? ' is' : 's are'} open.`, ...open.map((l) => `  ✗ ${l}`), NEXT(id));
+    if (checks.changed.length) writeTask(act.tasksDir, r);
+    return refuse(...ran, `Task ${id} can't close: ${open.length} thing${open.length === 1 ? ' is' : 's are'} open.`, ...open.map((l) => `  ✗ ${l}`), NEXT(r));
   }
-  const at = timeOf(act);
   record(r, { at, by: opts.by!, event: 'close' });
   r.closed = { at, by: opts.by!, seal: '' };
   r.closed.seal = sealOf(r);
@@ -1127,6 +1191,7 @@ export async function close(act: TaskAct, id: string, opts: { by?: string }): Pr
   return {
     ok: true,
     lines: [
+      ...ran,
       `Closed task ${id}: ${tally}.`,
       ...(shoulds.length ? [`Left open (should): ${ids(shoulds)}.`] : []),
       `Release: append \`— task ${id} closed: ${tally}\` to your RELEASE line (orchestration §2).`,

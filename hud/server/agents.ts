@@ -94,12 +94,13 @@ export function detectAgents(machine: Machine = thisMachine()): Detection[] {
  * The first prompt for the default agent once init has run on a repository
  * with an empty board: seed its memory (Claude only: it knows its own
  * memory folder, and Codex's memories are Codex's), fill the board
- * (policies/board.md §3), then the provider memory table, which asks the
- * agent to confirm its rows with the owner. One line, and free of the
+ * (policies/board.md §3), offer to refine any base professional the active
+ * staff hires (`barebones`, from the lock), then the provider memory table,
+ * which asks the agent to confirm its rows with the owner. One line, and free of the
  * characters cmd.exe treats specially, so it survives an npm .cmd shim.
  * `cli` runs LORE from where the agent starts.
  */
-export function handoffPrompt(id: AgentId, cli = 'node .lore/lore.mjs'): string {
+export function handoffPrompt(id: AgentId, cli = 'node .lore/lore.mjs', barebones: string[] = []): string {
   const steps = [
     ...(id === 'claude'
       ? [
@@ -107,6 +108,12 @@ export function handoffPrompt(id: AgentId, cli = 'node .lore/lore.mjs'): string 
         ]
       : []),
     'The board is empty: fill it with me as lore/policies/board.md section 3 describes.',
+    // R3: refining is offered, never started: research begins only when the owner says so.
+    ...(barebones.length
+      ? [
+          `The hired staff includes base professionals (${barebones.join(', ')}), written from LORE's own rules with no research into this repository's kind of work. Ask me whether to refine any of them, as lore/policies/profiles.md describes, and start that research only if I say so.`,
+        ]
+      : []),
     'Go through the Provider Memory table in lore/LORE.md section 5 with me: check your own row against current documentation, and remove rows for harnesses this repository does not use. Then list the other adaptation slots in that section that are still open.',
   ];
   return [

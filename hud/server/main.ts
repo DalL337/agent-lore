@@ -25,11 +25,13 @@ export { planUninstall } from './uninstall.ts';
 export { AGENT_IDS, AGENT_NAMES, agentLaunch, detectAgents, handoffPrompt, isAgentId, onPath } from './agents.ts';
 export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
 export { describeList, describeResolution, describeUnit, describeValidation } from './profiles/describe.ts';
+export { barebonesHires, newUnit as newProfileUnit, validateHere } from './profiles/authoring.ts';
 export { readProject } from './profiles/project.ts';
 export { resolve as resolveProfiles } from './profiles/resolve.ts';
 export { activate, approve, awaitingOwner, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
 export { describeStaffing, discover as discoverStaffing, hireChoices, hireHint, pickProfiles } from './profiles/staffing.ts';
 export {
+  check as checkTask,
   close as closeTask,
   conflict as taskConflict,
   migrate as migrateTask,

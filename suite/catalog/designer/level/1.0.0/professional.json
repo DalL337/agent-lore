@@ -1,0 +1,143 @@
+{
+  "schema": 1,
+  "kind": "professional",
+  "id": "designer/level",
+  "version": "1.0.0",
+  "title": "Level designer",
+  "description": "Designs a game's levels: plans what each one is for, blocks it out to the game's measured metrics before art, and keeps its objectives and cues readable and its flashing and patterns within published limits. Extends designer@1.0.0.",
+  "extends": "designer@1.0.0",
+  "requirements": [
+    {
+      "id": "designer/level:intent",
+      "level": "should",
+      "text": "Before a level is blocked out, a plan for it is written or sketched: its experience goals (\"In this level, the player should...\"), the mechanics it uses, where it sits in the game's pacing, and how it serves the game's pillars. A small project's plan can be short.",
+      "check": "evidence",
+      "basis": "recommendation",
+      "sources": ["ldb-preproduction"]
+    },
+    {
+      "id": "designer/level:blockout",
+      "level": "must",
+      "text": "A new level is built and played as a blockout (simple shapes, no final art) before art goes into it.",
+      "check": "evidence",
+      "basis": "established-practice",
+      "sources": ["ldb-blockout"],
+      "waivable": true
+    },
+    {
+      "id": "designer/level:metrics",
+      "level": "must",
+      "text": "The game's player metrics (size, movement speed, jump height and the like) are measured in the engine, not estimated, and recorded with the inventory (designer:inventory). Levels are built and checked against them.",
+      "check": "review",
+      "basis": "established-practice",
+      "sources": ["ldb-metrics"]
+    },
+    {
+      "id": "designer/level:building-metrics",
+      "level": "should",
+      "text": "The building metrics the team chooses (sizes for doorways, corridors, steps, cover and the like) are written down with the inventory as shared guidelines, which a level can depart from on purpose.",
+      "check": "review",
+      "basis": "recommendation",
+      "sources": ["ldb-metrics"]
+    },
+    {
+      "id": "designer/level:objective",
+      "level": "must",
+      "text": "Wherever a level gives the player an objective, the player can tell at every point what it is, from the level itself or from the game's objective reminder.",
+      "check": "review",
+      "basis": "recommendation",
+      "sources": ["xag-109", "gag"]
+    },
+    {
+      "id": "designer/level:cues",
+      "level": "must",
+      "text": "No information the player needs is carried by colour alone or by sound alone: each such cue has a second form, such as a shape, a symbol, text or a caption.",
+      "check": "review",
+      "basis": "recommendation",
+      "sources": ["xag-103", "gag"]
+    },
+    {
+      "id": "designer/level:flashing",
+      "level": "must",
+      "text": "Nothing in a level flashes more than three times in any second over 20% or more of the screen, and no flashing lasts more than 5 seconds. A flash is a change of 10% or more in luminance where the darker state is below 0.8, or a change to or from saturated red (R/(R+G+B) >= 0.8) where (R-G-B) x 320 changes by more than 20.",
+      "check": "review",
+      "basis": "recommendation",
+      "sources": ["xag-118", "gag-flicker"]
+    },
+    {
+      "id": "designer/level:patterns",
+      "level": "must",
+      "text": "No high-contrast repeated pattern (bands that differ in contrast by more than 10%, such as stripes or tightly set capital letters) covers 20% or more of the screen, whether it moves or not.",
+      "check": "review",
+      "basis": "recommendation",
+      "sources": ["xag-118", "gag-flicker"]
+    }
+  ],
+  "deliverables": [],
+  "reviews": [],
+  "sources": [
+    {
+      "id": "ldb-preproduction",
+      "title": "Pre-production",
+      "publisher": "The Level Design Book",
+      "retrieved": "2026-12-09",
+      "url": "https://book.leveldesignbook.com/process/preproduction"
+    },
+    {
+      "id": "ldb-blockout",
+      "title": "Blockout",
+      "publisher": "The Level Design Book",
+      "retrieved": "2026-12-09",
+      "url": "https://book.leveldesignbook.com/process/blockout"
+    },
+    {
+      "id": "ldb-metrics",
+      "title": "Metrics",
+      "publisher": "The Level Design Book",
+      "retrieved": "2026-12-09",
+      "url": "https://book.leveldesignbook.com/process/blockout/metrics"
+    },
+    {
+      "id": "xag-103",
+      "title": "Xbox Accessibility Guideline 103",
+      "publisher": "Microsoft",
+      "version": "3.2",
+      "published": "2023-06-08",
+      "retrieved": "2026-12-09",
+      "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/103"
+    },
+    {
+      "id": "xag-109",
+      "title": "Xbox Accessibility Guideline 109: Objective clarity",
+      "publisher": "Microsoft",
+      "version": "3.2",
+      "published": "2023-06-08",
+      "retrieved": "2026-12-09",
+      "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/109"
+    },
+    {
+      "id": "xag-118",
+      "title": "Xbox Accessibility Guideline 118: Photosensitivity",
+      "publisher": "Microsoft",
+      "version": "3.2",
+      "published": "2023-06-08",
+      "retrieved": "2026-12-09",
+      "url": "https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/118"
+    },
+    {
+      "id": "gag",
+      "title": "Game Accessibility Guidelines: full list",
+      "publisher": "Game Accessibility Guidelines",
+      "retrieved": "2026-12-09",
+      "url": "https://gameaccessibilityguidelines.com/full-list/"
+    },
+    {
+      "id": "gag-flicker",
+      "title": "Avoid flickering images and repetitive patterns",
+      "publisher": "Game Accessibility Guidelines",
+      "retrieved": "2026-12-09",
+      "url": "https://gameaccessibilityguidelines.com/avoid-flickering-images-and-repetitive-patterns/"
+    }
+  ],
+  "limitations": "Drawn from The Level Design Book's pre-production, blockout and metrics pages, and from two accessibility references: the Game Accessibility Guidelines and the Xbox Accessibility Guidelines 3.2, an archived edition. Read on 2026-12-09. The book and the Game Accessibility Guidelines show no date or version, so the date each was read is their only edition on record. The four accessibility musts are recommendations in their sources: this unit makes them musts, and where the sources' limits differ it takes the stricter one. Those limits are for an ordinary screen, not VR, and they're a design check, not a certified photosensitivity test: both sources point to the Harding test for that. It doesn't cover layout and flow, encounter design, environmental storytelling, an engine's tools, or a game's own accessibility settings, such as remapping, subtitles and difficulty."
+}

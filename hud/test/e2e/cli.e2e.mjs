@@ -101,8 +101,8 @@ try {
     init.code === 0 ? '' : init.out,
   );
   check(
-    'lore init: the Staffing step says core only, with no profile to hire (the catalog ships professionals only)',
-    /^Staffing: core only\. No profile is available to hire yet/m.test(init.out) && !/\? Hire:/.test(init.out),
+    'lore init: the Staffing step says core only when nothing here matches a profile’s signals, and --yes hires nothing',
+    /^Staffing: nothing here matches a profile's signals .*so this repository stays core only/m.test(init.out) && !/\? Hire:/.test(init.out),
     init.out.split('\n').find((l) => l.startsWith('Staffing')) ?? '',
   );
   const again = run(scratch, 'init');
@@ -207,7 +207,7 @@ try {
   const valid = launcher('profile', 'validate');
   check(
     'lore profile validate: a specialization in lore/profiles/ checks out against the catalog; git status stays empty',
-    valid.code === 0 && /^ {2}✓ qa\/web@1\.0\.0 +lore\/profiles\/qa\/web\/1\.0\.0$/m.test(valid.out) && /^3 units checked: 3 valid\.$/m.test(valid.out) && clean(),
+    valid.code === 0 && /^ {2}✓ qa\/web@1\.0\.0 +lore\/profiles\/qa\/web\/1\.0\.0$/m.test(valid.out) && /^6 units checked: 6 valid\.$/m.test(valid.out) && clean(),
     valid.code === 0 ? '' : valid.out,
   );
   const twice = launcher('profile', 'validate', 'qa', 'qa@1.0.0');
@@ -349,6 +349,25 @@ try {
     nobody.code === 1 && /--by names who acts/.test(nobody.out) && missing.code === 1 && /No task forest in \.lore\/tasks\//.test(missing.out) && listed.code === 0 && /^No tasks yet \(\.lore\/tasks\/\)/m.test(listed.out),
     `${nobody.out.trim()} | ${missing.out.trim()} | ${listed.out.trim()}`,
   );
+
+  // Authoring: the installed suite carries the policy, and a draft records its author, who can't then review it.
+  const drafted = launcher('profile', 'new', 'qa/game', '--extends', 'qa', '--by', 'codex');
+  const draftValid = launcher('profile', 'validate', 'qa/game');
+  const selfReview = launcher('profile', 'review', 'qa/game', '--by', 'codex', '--verdict', 'pass');
+  check(
+    'lore profile new: a draft in lore/profiles/ that validates, its author in the ledger, who then can’t review it; git status stays empty',
+    existsSync(path.join(wired, 'lore', 'policies', 'profiles.md')) &&
+      drafted.code === 0 &&
+      /Drafted qa\/game@1\.0\.0, a professional \(extends qa@1\.0\.0\)/.test(drafted.out) &&
+      existsSync(path.join(wired, 'lore', 'profiles', 'qa', 'game', '1.0.0', 'ROLE.md')) &&
+      draftValid.code === 0 &&
+      /it adds nothing to qa@1\.0\.0 yet/.test(draftValid.out) &&
+      selfReview.code === 1 &&
+      /codex drafted it, so its review has to come from someone else/.test(selfReview.out) &&
+      clean(),
+    `${drafted.out.trim()} | ${draftValid.out.trim().split('\n').slice(-2).join(' ')} | ${selfReview.out.trim().split('\n').pop()}`,
+  );
+  await rm(path.join(wired, 'lore', 'profiles'), { recursive: true, force: true });
 
   const listing = launcher('connect');
   check('lore connect lists both as connected', /Claude Code\s+connected \(default\)/.test(listing.out) && /Codex\s+connected/.test(listing.out));

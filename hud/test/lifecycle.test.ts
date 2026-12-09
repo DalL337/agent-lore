@@ -157,6 +157,7 @@ test("a unit written here needs an independent review before approval; one ident
   const blocked = await approve(act(root, catalog, owner()), ['tester/web@1.0.0']);
   assert.equal(blocked.ok, false);
   assert.match(text(blocked.lines), /needs an independent review of these files first/);
+  assert.match(text(blocked.lines), /by an agent other than its author \(`--by <its id>`\), or by the owner at a terminal \(`--by owner`\)/, 'the owner can review too (D2)');
 
   // Its author can't review it (D2): the ledger knows who drafted it.
   const set = load(root, catalog);
