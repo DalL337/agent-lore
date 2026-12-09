@@ -24,7 +24,7 @@ import { normalizeText } from './digest.ts';
 import { globMatcher, literalGlob } from './glob.ts';
 import { suspensions } from './ledger.ts';
 import { lockStatus } from './lock.ts';
-import { PROJECT_FILE, readProject, type ProjectFile } from './project.ts';
+import { emptyConfig, PROJECT_FILE, readProject, type ProjectFile } from './project.ts';
 import { resolve } from './resolve.ts';
 import { compareVersions, ok, order, REF, SCHEMA, UNIT_ID, type Profile, type Signal, type Unit } from './schema.ts';
 import { shown, type RepoUnits } from './units.ts';
@@ -171,7 +171,7 @@ function hireable(set: RepoUnits): Unit[] {
 
 /** project.json hiring just this profile: what it adds up to on its own. */
 function alone(project: ProjectFile, ref: string, parameters: Record<string, string | number | boolean>): ProjectFile {
-  return { where: project.where, exists: true, digest: '', issues: [], config: { schema: SCHEMA, profiles: [ref], pins: {}, parameters, resolutions: [] } };
+  return { where: project.where, exists: true, digest: '', issues: [], config: { ...emptyConfig(), profiles: [ref], parameters } };
 }
 
 function candidate(set: RepoUnits, unit: Unit, project: ProjectFile, held: ReturnType<typeof suspensions>, evidence: Evidence[], unseen: string[]): Candidate {

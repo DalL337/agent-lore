@@ -52,6 +52,7 @@ import path from 'node:path';
 import { AGENT_IDS, claudeHooks, codexHooks, hasLoreHooks, isAgentId, mainDirectories, mergeDirectories, mergeHooks, type AgentId, type HookEvents } from './agents.ts';
 import { git, mainWorktree } from './config.ts';
 import { lockStatus, PROFILES_DIR, staffBlock } from './profiles/lock.ts';
+import { TASKS_DIR, taskProblems } from './profiles/tasks.ts';
 import { PROJECT_FILE } from './profiles/project.ts';
 import { hireText, pickProfiles } from './profiles/staffing.ts';
 import { loadRepoUnits } from './profiles/units.ts';
@@ -969,5 +970,7 @@ export function checkRepo(options: { cwd: string; suiteDir: string; packageDir?:
     const untracked = git(dir, ['ls-files', '--others', '--exclude-standard', '-z']) ?? '';
     visible.push(...untracked.split('\0').filter((p) => p && privatePath(p)).map((p) => `${where}${p}`));
   }
+  // Task records edited by hand, or closed without the gate (slice 5).
+  problems.push(...taskProblems(path.join(main, '.lore', TASKS_DIR), `.lore/${TASKS_DIR}`));
   return { root: main, problems, warnings, visible };
 }

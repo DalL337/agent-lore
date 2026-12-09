@@ -18,7 +18,9 @@ import {
   SAY_ID,
   SAY_ITEM,
   SAY_REF,
+  SAY_SLUG,
   SCHEMA,
+  SLUG,
   UNIT_ID,
   VERSION,
   type Issue,
@@ -38,6 +40,19 @@ export interface Decision {
   settles: string[];
 }
 
+/** The owner's permission for tasks to except a waivable requirement (slice 5). */
+export interface Waiver {
+  requirement: string;
+  /** When the owner decided, YYYY-MM-DD. */
+  decided: string;
+  reason: string;
+  /** Only these tasks; every task when absent. */
+  tasks?: string[];
+}
+
+/** What a task that no role's scope covers runs under: core rules alone, or the owner's decision. */
+export const UNSCOPED = ['core', 'ask'] as const;
+
 export interface ProjectConfig {
   schema: typeof SCHEMA;
   /** The profiles hired, at exact versions. */
@@ -47,7 +62,14 @@ export interface ProjectConfig {
   /** Parameter id → its value, inside the bounds the hired units agree on. */
   parameters: Record<string, string | number | boolean>;
   resolutions: Decision[];
+  waivers: Waiver[];
+  unscoped: (typeof UNSCOPED)[number];
+  /** What the project can provide that a role may need (a human playtester, a device): a role needing one not listed is blocked. */
+  capabilities: string[];
 }
+
+/** A project.json that hires nothing and says nothing else. */
+export const emptyConfig = (): ProjectConfig => ({ schema: SCHEMA, profiles: [], pins: {}, parameters: {}, resolutions: [], waivers: [], unscoped: 'core', capabilities: [] });
 
 export interface ProjectFile {
   /** As the owner reads it: lore/profiles/project.json. */
@@ -60,8 +82,11 @@ export interface ProjectFile {
   issues: Issue[];
 }
 
-const FIELDS = ['profiles', 'pins', 'parameters', 'resolutions'];
+const FIELDS = ['profiles', 'pins', 'parameters', 'resolutions', 'waivers', 'unscoped', 'capabilities'];
 const MAX_FILE = 256 * 1024;
+/** A task's id: also its file's name in .lore/tasks/. */
+export const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+export const SAY_TASK = 'a task id: letters, digits and . _ -, starting with a letter or digit, up to 80 characters';
 
 /** The first segment of a unit or item id: the namespace it lives in. */
 const namespace = (id: string) => id.split(/[/:]/)[0];
@@ -85,6 +110,21 @@ export function readProject(projectDir: string, label: string, reserved: Iterabl
   } catch {
     return error('', 'not UTF-8 text'), out;
   }
+  return checkProject(text, out, reserved);
+}
+
+/**
+ * project.json as the owner activated it: the copy the ledger keeps with
+ * each lock it writes. Read as strictly as the file, so a task works under
+ * exactly what the owner approved, whatever the file says now.
+ */
+export function projectFromLedger(raw: unknown, label: string, reserved: Iterable<string>): ProjectFile {
+  const out: ProjectFile = { where: `${label}/${PROJECT_FILE}`, exists: true, digest: '', config: null, issues: [] };
+  return checkProject(JSON.stringify(raw ?? null), out, reserved);
+}
+
+function checkProject(text: string, out: ProjectFile, reserved: Iterable<string>): ProjectFile {
+  const error = (at: string, message: string) => out.issues.push({ level: 'error', at: at || undefined, message });
   out.digest = digestFiles([{ name: PROJECT_FILE, text }]);
   const shown = hiddenCode(text);
   if (shown) return error('', `holds a character nobody can see (${shown.code} on line ${text.slice(0, shown.index).split('\n').length}): ${HIDDEN_HARM}`), out;
@@ -179,6 +219,31 @@ export function readProject(projectDir: string, label: string, reserved: Iterabl
     pairs.add(pair);
   }
 
-  if (r.errors() === 0) out.config = { schema: SCHEMA, profiles, pins, parameters, resolutions };
+  // Slice 5: what tasks may except, what a task no scope covers runs under, and what the project can provide.
+  const waivers = r.list(o, 'waivers', '', (value, where) => {
+    const before = r.errors();
+    const w = r.fields(value, where, ['requirement', 'decided', 'reason'], ['tasks']);
+    if (!w) return undefined;
+    const requirement = r.text(w, 'requirement', where, { pattern: ITEM_ID, what: SAY_ITEM });
+    if (requirement !== undefined) notCore(requirement, field(where, 'requirement'));
+    const decided = r.text(w, 'decided', where, { pattern: DATE, what: 'a date, YYYY-MM-DD' });
+    const reason = r.text(w, 'reason', where, { line: true });
+    if (reason !== undefined && reason.length > MAX_TEXT) r.warn(field(where, 'reason'), `${reason.length} characters: tasks carry the reason, so keep it to a sentence or two`);
+    const tasks = has(w, 'tasks') ? r.list(w, 'tasks', where, r.element(TASK_ID, SAY_TASK)) : undefined;
+    if (tasks) r.unique(tasks, field(where, 'tasks'), 'task');
+    if (Array.isArray(w.tasks) && w.tasks.length === 0) r.error(field(where, 'tasks'), 'names no task: leave it out to waive for every task');
+    if (r.errors() !== before) return undefined;
+    return { requirement: requirement!, decided: decided!, reason: reason!, ...(tasks ? { tasks } : {}) };
+  });
+  const waived = new Set<string>();
+  for (const [i, w] of waivers.entries()) {
+    if (waived.has(w.requirement)) r.error(field('waivers', i), `waives ${w.requirement} again: one waiver per requirement (list the tasks in one)`);
+    waived.add(w.requirement);
+  }
+  const unscoped = has(o, 'unscoped') ? r.oneOf(o, 'unscoped', '', UNSCOPED) : 'core';
+  const capabilities = r.list(o, 'capabilities', '', r.element(SLUG, SAY_SLUG));
+  r.unique(capabilities, 'capabilities', 'capability');
+
+  if (r.errors() === 0) out.config = { schema: SCHEMA, profiles, pins, parameters, resolutions, waivers, unscoped: unscoped ?? 'core', capabilities };
   return out;
 }

@@ -2,7 +2,8 @@
 // one JSON object per line, appended and never rewritten. It records what
 // happened to each unit, keyed by digest: reviews, the owner's approvals,
 // activations (each carrying the lock it wrote), removals, rollbacks,
-// suspensions and upgrades. A unit's state (reviewed, approved, active,
+// suspensions and upgrades; and, from slice 5, each task moved to a new lock
+// and the owner's acts on tasks. A unit's state (reviewed, approved, active,
 // suspended) is read from here, never stored in the unit, since that would
 // change its digest.
 //
@@ -18,13 +19,21 @@ import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { normalizeText } from './digest.ts';
+import { TASK_ID } from './project.ts';
 import { REF } from './schema.ts';
 import { hiddenCode, hiddenInValue } from './units.ts';
 
 export const LEDGER_FILE = 'ledger.jsonl';
 
-export const EVENTS = ['draft', 'review', 'approve', 'activate', 'remove', 'rollback', 'suspend', 'unsuspend', 'upgrade'] as const;
+export const EVENTS = ['draft', 'review', 'approve', 'activate', 'remove', 'rollback', 'suspend', 'unsuspend', 'upgrade', 'task'] as const;
 export type EventName = (typeof EVENTS)[number];
+/**
+ * What a `task` entry records (slice 5): a task moved to the current lock,
+ * or the owner's act on one at a terminal (deciding its scope, reviewing it,
+ * settling a conflict raised in it). The task record holds the detail.
+ */
+export const TASK_ACTS = ['migrate', 'scope', 'review', 'settle'] as const;
+export type TaskAct = (typeof TASK_ACTS)[number];
 /** Events that write lock.json: each carries the lock it wrote. */
 export const LOCKING: ReadonlySet<EventName> = new Set(['activate', 'remove', 'rollback']);
 
@@ -38,6 +47,9 @@ export interface Entry {
   prev: string | null;
   /** The unit (id@version), for unit events; the profile, for remove and upgrade. */
   ref?: string;
+  /** For task entries: the task's id, and what happened to it. */
+  task?: string;
+  act?: TaskAct;
   /** The unit's digest, for unit events. */
   digest?: string;
   verdict?: 'pass' | 'changes';
@@ -90,6 +102,8 @@ function shapeProblem(e: Record<string, unknown>): string | null {
   }
   if (unitEvent && (typeof e.digest !== 'string' || !DIGEST.test(e.digest))) return 'no digest';
   if (event === 'review' && e.verdict !== 'pass' && e.verdict !== 'changes') return 'no verdict';
+  if (event === 'task' && (typeof e.task !== 'string' || !TASK_ID.test(e.task) || !TASK_ACTS.includes(e.act as TaskAct))) return 'no task named';
+  if (e.verdict !== undefined && e.verdict !== 'pass' && e.verdict !== 'changes') return 'a verdict LORE doesn\'t know';
   if (LOCKING.has(event) && (typeof e.lock !== 'string' || !DIGEST.test(e.lock) || typeof e.state !== 'object' || e.state === null)) return 'no lock';
   if (e.note !== undefined && (typeof e.note !== 'string' || e.note.includes('\n'))) return 'a note that is not one line of text';
   if ([e.from, e.to].some((r) => r !== undefined && (typeof r !== 'string' || !REF.test(r)))) return 'an upgrade without exact versions';
@@ -150,7 +164,7 @@ export function appendEntry(projectDir: string, ledger: Ledger, entry: Omit<Entr
   const full: Entry = { ...entry, prev: ledger.head };
   // Keys in a fixed order, so the line reads the same way every time.
   const ordered = Object.fromEntries(
-    ['at', 'event', 'by', 'ref', 'digest', 'verdict', 'note', 'from', 'to', 'loosens', 'lock', 'state', 'project', 'prev']
+    ['at', 'event', 'by', 'ref', 'task', 'act', 'digest', 'verdict', 'note', 'from', 'to', 'loosens', 'lock', 'state', 'project', 'prev']
       .filter((k) => full[k as keyof Entry] !== undefined)
       .map((k) => [k, full[k as keyof Entry]]),
   );

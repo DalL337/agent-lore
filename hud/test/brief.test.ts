@@ -58,7 +58,7 @@ test('brief names the hired staff, drift, suspensions and the owner’s recent a
   await approve({ set: set(), gate: owner }, []);
   await activate({ set: set(), gate: owner });
   const active = await brief({ repo: dir });
-  assert.match(active, /^Staff \(lore\/profiles\/lock\.json, activated \d{4}-\d{2}-\d{2}\): qa \(tester@1\.0\.0\)\. Before working in a role's scope, read its requirements: `lore profile show <professional>`\.$/m);
+  assert.match(active, /^Staff \(lore\/profiles\/lock\.json, activated \d{4}-\d{2}-\d{2}\): qa \(tester@1\.0\.0\)\. Before working in a role's scope, open a task: `lore task open <id> --paths <globs> --by <your id>` lists what applies\.$/m);
   assert.match(active, /^Owner acts in the ledger, last 14 days: \d{4}-\d{2}-\d{2} activated shop@1\.0\.0 · \S+ approved tester@1\.0\.0 \(sha256:\w{12}\) · \S+ approved shop@1\.0\.0 \(sha256:\w{12}\)$/m);
   assert.doesNotMatch(active, /⚠/);
 

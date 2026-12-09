@@ -12,6 +12,12 @@
 //   lore profile    review <id> --by <agent-id> --verdict pass|changes [--note <text>]
 //   lore profile    approve [<id>…]|activate|remove <profile>|upgrade <profile> [--to <version>]|rollback [<digest>]
 //   lore profile    suspend <id> --by <agent-id> --reason <text>|unsuspend <id>
+//   lore task       open [<id>] --paths <globs> [--kind <k>] [--add <roles>] [--card <id>] --by <agent-id>|show [<id>]
+//   lore task       status <id> <item> <status> --by <agent-id> [--evidence <where>] [--reason <text>]
+//   lore task       review <id> --as <role> --by <agent-id> --verdict pass|changes [--note <text>]
+//   lore task       rescope <id> [--paths …] [--kind <k>|--no-kind] [--add <roles>] [--drop <roles>] --by <agent-id>|owner
+//   lore task       conflict <id> <a> <b> --note <text> --by <agent-id>|conflict <id> --settle <n> --note <text> --by owner
+//   lore task       close <id> --by <agent-id>|migrate <id> --by <agent-id>
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
 //   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground]
 //   lore hud status [--repo <path>] [--data <dir>]
@@ -32,6 +38,8 @@
 // resolve cleanly. The acts that change what's active (approve, activate,
 // remove, rollback, unsuspend, switching an upgrade) need the owner at a
 // terminal; agents review, suspend and preview upgrades.
+// `lore task` applies the active staff to one piece of work: `open` says what
+// applies, and `close` refuses while a must is open (hud/server/profiles/tasks.ts).
 // `lore session` is what the agents' hooks run: it keeps those files current,
 // starts the HUD, and prints the brief.
 // `lore hud` runs the HUD in the background (one per repository) and opens
@@ -75,7 +83,10 @@ function cliFor(server, repo) {
   }
 }
 
-const VALUED = new Set(['--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to', '--profiles']);
+const VALUED = new Set([
+  '--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to', '--profiles',
+  '--paths', '--kind', '--add', '--drop', '--card', '--evidence', '--as', '--settle',
+]);
 const positionals = args.filter((a, i) => !a.startsWith('--') && !VALUED.has(args[i - 1]));
 const flag = (name) => args.includes(name);
 function option(name) {
@@ -735,6 +746,44 @@ async function profile() {
   if (failed) process.exit(1);
 }
 
+const TASK_ACTIONS = ['open', 'show', 'status', 'review', 'rescope', 'conflict', 'close', 'migrate'];
+
+/**
+ * `lore task …`: the hired staff applied to one piece of work
+ * (hud/server/profiles/tasks.ts). Records live in the data folder's tasks/,
+ * private like the board. The owner's acts on a task (dropping a role,
+ * deciding its scope, settling a conflict raised in it, a review signed as
+ * the owner) need a terminal, as the profile acts do.
+ */
+async function task() {
+  const server = await loadServer();
+  const [action, id, ...rest] = positionals;
+  if (!TASK_ACTIONS.includes(action)) fail(`usage: lore task ${TASK_ACTIONS.join('|')} …   (\`lore help\` lists each)`);
+  let set;
+  let config;
+  try {
+    config = server.resolveConfig(target().repo, target().data);
+    set = server.loadRepoUnits({ repo: target().repo, catalogDir, suiteDir });
+  } catch (err) {
+    fail(err.message);
+  }
+  const act = { set, gate: ownerGate(), tasksDir: server.tasksDirOf(config), boardPath: config.boardPath, here: config.repoRoot };
+  const need = () => id ?? fail(`usage: lore task ${action} <id> …`);
+  const by = option('--by');
+  if (action !== 'show') console.log(`LORE ${version} · task ${action}${id ? ` ${id}` : ''} · ${nameOf(server, set.root)}`);
+  const outcome =
+    action === 'open' ? await server.openTask(act, { id, card: option('--card'), paths: option('--paths'), kind: option('--kind'), add: option('--add'), by })
+    : action === 'show' ? server.showTask(act, id)
+    : action === 'status' ? await server.setTaskStatus(act, need(), rest[0], rest[1], { by, evidence: option('--evidence'), reason: option('--reason') })
+    : action === 'review' ? await server.reviewTask(act, need(), { as: option('--as'), by, verdict: option('--verdict'), note: option('--note') })
+    : action === 'rescope' ? await server.rescopeTask(act, need(), { paths: option('--paths'), kind: option('--kind'), noKind: flag('--no-kind'), add: option('--add'), drop: option('--drop'), by })
+    : action === 'conflict' ? await server.taskConflict(act, need(), { ends: rest, note: option('--note'), by, settle: option('--settle') })
+    : action === 'close' ? await server.closeTask(act, need(), { by })
+    : await server.migrateTask(act, need(), { by });
+  for (const line of outcome.lines) console.log(line);
+  if (!outcome.ok) process.exit(1);
+}
+
 /**
  * The agents' session-start hook. Keeps LORE's generated files current,
  * starts the HUD (unless config.json says "autostart": false), and prints the
@@ -934,6 +983,15 @@ const USAGE = `lore ${version}
                   · review <id> --by <agent-id> --verdict pass|changes · suspend <id> --by <agent-id> --reason <text>
                   · upgrade <profile> [--to <version>]: the requirement diff (the owner switches project.json at a terminal)
                   · the owner, at a terminal: approve [<id>…] · activate · remove <profile> · rollback [<digest>] · unsuspend <id>
+  lore task       the hired staff applied to one piece of work (records in .lore/tasks/, private)
+                  · open [<id>] --paths <globs> [--kind <k>] [--add <roles>] [--card <card-id>] --by <agent-id>: what applies, and the claim suffix
+                  · show [<id>]: every task, or one with each item's text and status
+                  · status <id> <item> satisfied|failed|blocked|n/a|excepted|pending --by <agent-id> [--evidence <where>] [--reason <text>]
+                  · review <id> --as <role> --by <agent-id> --verdict pass|changes [--note <text>]: from someone who didn't work on it (D2)
+                  · rescope <id> [--paths <globs>] [--kind <k> | --no-kind] [--add <roles>] --by <agent-id>
+                  · conflict <id> <role-or-item> <role-or-item> --note <text> --by <agent-id>: blocks those roles until the owner decides
+                  · close <id> --by <agent-id>: refuses while a must is open · migrate <id> --by <agent-id>: move it to the current lock
+                  · the owner, at a terminal: rescope <id> [--drop <roles>] --by owner · conflict <id> --settle <n> --note <decision> --by owner
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
   lore hud status say whether this repository's HUD is running, and where
@@ -963,6 +1021,8 @@ if (command === 'init' || command === 'sync') {
   await memory();
 } else if (command === 'profile') {
   await profile();
+} else if (command === 'task') {
+  await task();
 } else if (command === 'session') {
   await session();
 } else if (command === 'worktree') {

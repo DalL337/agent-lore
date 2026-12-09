@@ -334,6 +334,22 @@ try {
   );
   await rm(path.join(wired, 'lore', 'profiles'), { recursive: true, force: true });
 
+  // Tasks: with no staff active, a task has nothing to record. (Activation needs the owner's terminal; tasks.test.ts covers the rest.)
+  const coreOnly = launcher('task', 'open', 'forest', '--paths', 'levels/**', '--by', 'codex');
+  check(
+    'lore task open with no lock: core rules alone, exit 0, nothing written; git status stays empty',
+    coreOnly.code === 0 && /No staff is active \(no lore\/profiles\/lock\.json\): this work runs on core rules alone/.test(coreOnly.out) && !existsSync(path.join(wired, '.lore', 'tasks')) && clean(),
+    coreOnly.out,
+  );
+  const nobody = launcher('task', 'open', 'forest', '--paths', 'levels/**');
+  const missing = launcher('task', 'close', 'forest', '--by', 'codex');
+  const listed = launcher('task', 'show');
+  check(
+    'lore task: --by is required, an unknown task is refused (exit 1), and show says there are none',
+    nobody.code === 1 && /--by names who acts/.test(nobody.out) && missing.code === 1 && /No task forest in \.lore\/tasks\//.test(missing.out) && listed.code === 0 && /^No tasks yet \(\.lore\/tasks\/\)/m.test(listed.out),
+    `${nobody.out.trim()} | ${missing.out.trim()} | ${listed.out.trim()}`,
+  );
+
   const listing = launcher('connect');
   check('lore connect lists both as connected', /Claude Code\s+connected \(default\)/.test(listing.out) && /Codex\s+connected/.test(listing.out));
 

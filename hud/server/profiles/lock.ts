@@ -310,8 +310,8 @@ export function lockStatus(root: string, label = PROFILES_DIR): LockStatus {
 
 /**
  * The section the agents' generated instruction files gain from the lock:
- * pointers only (roles, scopes, and the command that shows a role's
- * requirements), to stay small. No lock, or nothing hired: no section, and
+ * pointers only (roles, scopes, and the command that opens a task under
+ * them), to stay small. No lock, or nothing hired: no section, and
  * the files are what they were before profiles existed.
  */
 export function staffBlock(status: LockStatus): string {
@@ -336,6 +336,8 @@ export function staffBlock(status: LockStatus): string {
   lines.push('');
   if (status.projectChanged) lines.push(`${status.label}/${PROJECT_FILE} changed since activation: what it says now isn't active until the owner activates it.`, '');
   if (status.integrity.length) lines.push("`lore check` reports problems with the lock or its ledger: until the owner settles them, treat this staff as unapproved.", '');
-  lines.push("Before working in one of these scopes, read its professional's requirements: `lore profile show <professional>`.");
+  lines.push(
+    'Before working in one of these scopes, open a task: `lore task open <id> --paths <globs> [--kind <kind>] --by <your agent id>`. It lists the requirements that apply and gives the suffix for your claim. `lore task close <id>` records the work as done, before its card moves to Done.',
+  );
   return `${lines.join('\n')}\n`;
 }
