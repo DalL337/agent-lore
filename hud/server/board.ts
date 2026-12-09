@@ -75,8 +75,24 @@ export function validate(raw: unknown): Board {
   return { ...b, version: 1, columns: b.columns!, cards: b.cards!, journals: b.journals ?? {} };
 }
 
-export function createBoardStore(boardPath: string) {
+export interface BoardOptions {
+  /**
+   * Why a card can't move to the done column, or null (slice 5: a task
+   * linked to it that isn't closed). The move is refused with this message,
+   * which the page shows (security Rule 4: refusals are visible).
+   */
+  doneRefusal?: (cardId: string) => string | null;
+}
+
+export function createBoardStore(boardPath: string, options: BoardOptions = {}) {
   let queue: Promise<unknown> = Promise.resolve();
+
+  /** Refuse a card's arrival in the done column while something says it isn't done. */
+  function guardDone(board: Board, cardId: string, from: string | undefined, to: string) {
+    if (from === to || !options.doneRefusal || board.columns.find((c) => c.id === to)?.role !== 'done') return;
+    const why = options.doneRefusal(cardId);
+    if (why) throw new BoardError(why, 409);
+  }
   /** Text of our own last write — lets the file watcher ignore self-writes. */
   let lastWritten = '';
 
@@ -149,7 +165,7 @@ export function createBoardStore(boardPath: string) {
     move(id: string, column: string, index: number) {
       return mutate((board) => {
         if (!board.columns.some((c) => c.id === column)) throw new BoardError(`unknown column "${column}"`);
-        findCard(board, id);
+        guardDone(board, id, findCard(board, id).column, column);
         applyMove(board, id, column, index, today());
       });
     },
@@ -165,6 +181,7 @@ export function createBoardStore(boardPath: string) {
         if (!title) throw new BoardError('a card needs a title');
         const column = input.column ?? existing?.column ?? board.columns[0].id;
         if (!board.columns.some((c) => c.id === column)) throw new BoardError(`unknown column "${column}"`);
+        if (input.id) guardDone(board, input.id, existing?.column, column);
         const card = existing ?? ({ id: input.id || randomUUID(), created: today() } as Card);
         Object.assign(card, input, { id: card.id, title, column, updated: today() });
         for (const key of Object.keys(card) as (keyof Card)[]) {

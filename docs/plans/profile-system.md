@@ -777,6 +777,115 @@ needs no new feature release.
 >   after it at a real terminal, as in slice 3. Approval and activation
 >   are tested through the gate.
 
+> **Addendum (2026-12-09, slice 5: tasks).** Built on branch
+> `feat/profile-tasks`, on top of slice 4. These choices go beyond the plan
+> above and don't change any decision:
+>
+> - **The record** is `<data>/tasks/<id>.json`, `.lore/tasks/` by default,
+>   private like the board (D3). Only `lore task` writes it.
+>   - Every change is an event that names the hash of the one before.
+>   - Opening, rescoping and moving a task record every item's status. A
+>     status or a review records the items it settles. Each item's status
+>     must be the one its events give.
+>   - Closing seals the record with a hash of it.
+>
+>   An edit by hand shows in `lore task show`, `lore check` and the guard.
+>   Like the ledger, this makes an edit visible; it doesn't stop someone
+>   who rewrites every hash after it. With no lock, `lore task open` says
+>   the work runs on core rules alone, and writes nothing.
+> - **Which roles apply:** a role applies when one of its scope's paths
+>   can match a file that one of the task's globs matches. The test is
+>   exact: the two globs are compared, with no file list involved. A role
+>   also applies when the task's kind is one of its kinds. Kinds are what
+>   the task declares, so a role scoped only by kinds applies only when a
+>   task says so. The guard can't see a kind in a diff.
+>   - An agent adds a role with `--add` (or at rescope). Dropping one is
+>     the owner's, at a terminal, recorded in the ledger.
+>   - The id is the card's when `--card` names one and no id is given.
+>     Naming a card that isn't on the board is refused.
+> - **Items.** Each role brings its requirements and deliverables
+>   (deliverables are musts, settled by evidence) and its professional's
+>   obligations (a peer review, or the owner's sign-off). Each role also
+>   brings a review of its work: by the roles that review it (`reviewedBy`),
+>   or else by a peer, another agent working as that role. An item that
+>   two roles share appears once and names both.
+> - **Statuses** follow the plan, with these rules:
+>   - `satisfied` needs `--evidence`, and only items settled by evidence
+>     take it. Reviews and sign-offs are settled by `lore task review`.
+>   - `failed`, `blocked` and `n/a` need a reason.
+>   - `excepted` needs a waivable requirement and a waiver in
+>     `project.json` that covers this task.
+>   - A block that LORE set can't be changed by hand (except to
+>     `excepted`). It clears when the staff changes and the task is
+>     rescoped or moved to the new lock.
+>   - Built-in checks start blocked until slice 6 runs them, and
+>     executable validators start blocked (D4). A check that didn't run is
+>     never recorded as passing.
+> - **What blocks:**
+>   - Pinned on a role when the task opens, is rescoped or moves: a unit
+>     that changed since the lock, a conflict or unset parameter the
+>     resolver reports, or a capability the role needs that `project.json`
+>     doesn't list (new field: `capabilities`).
+>   - Live, read each time: a suspended unit, and a conflict raised on the
+>     task. An agent raises a conflict with `lore task conflict`; only the
+>     owner settles it, at a terminal, recorded in the ledger.
+>   - On the task itself: a kind no active role knows, or work no role
+>     covers when `project.json` says `"unscoped": "ask"` (new field; the
+>     default is `"core"`). The owner clears either by rescoping, which
+>     records that the task goes ahead.
+> - **Waivers** live in `project.json` as `{requirement, decided, reason,
+>   tasks?}`. The resolver refuses one whose requirement isn't waivable,
+>   and warns about one that nothing hired carries. A new waiver counts as
+>   loosening at activation and rollback, so the owner acknowledges it
+>   there (`waiver:<id>`), as with any other loosening.
+> - **Independent review (D2).** An agent's primary identity is its id up
+>   to the first segment holding `--` (a sub-agent's id, memory §3).
+>   - A review counts only from a primary identity that differs from every
+>     worker's: the producer, and anyone who set a status or rescoped the
+>     task.
+>   - When `lore/memory/agents/` exists, the reviewer's primary identity
+>     must be listed in its platform's registry file, or the review is
+>     refused. For the producer at open it's a warning only. This checks
+>     consistency, not identity: ids are self-reported (Risks).
+>   - `--as` must name a role that reviews something on the task: a
+>     designated reviewer, or the role itself for a peer review. Like the
+>     id, the role is self-declared. `--verdict pass` settles what the
+>     review covers, and `changes` (with a note) marks it failed.
+>   - The owner can always review, at a terminal, and only the owner's
+>     review settles an owner sign-off.
+> - **The ledger** gains a `task` event, with acts `scope` (any rescope by
+>   the owner, such as dropping a role or letting a blocked task go
+>   ahead), `review` (the owner
+>   reviewed), `settle` (the owner decided a conflict) and `migrate` (every
+>   move to a new lock, by anyone). `lore profile status` shows the
+>   owner's acts with the others.
+> - **Upgrades.** An open task keeps the units it pinned. `lore task
+>   migrate` moves it to the current lock and re-resolves it. Items whose
+>   content changed start again at pending; what someone settled on an
+>   unchanged item carries over.
+> - **Closing** refuses while a must is pending, failed or blocked, or a
+>   conflict is unsettled. It prints the RELEASE suffix (`— task <id>
+>   closed: …`) and, for a linked card, that the card can move.
+> - **The HUD's refusal** is stricter than the plan's: a linked card waits
+>   for its task to close, not only for its musts to be settled. That
+>   keeps one gate, `lore task close`, which seals the record. The card
+>   goes back where it was, and the toast gives the reason.
+> - **The guard** is `lore/scripts/profile-check.mjs`, shipped with the
+>   suite and standalone like the other scripts. It has its own copy of the
+>   digest, canonical JSON and glob matching.
+>   - E1 to E3 check the lock, the ledger and `project.json`, and run
+>     anywhere.
+>   - E4, E5, W1 and W2 read task records, so they run where the records
+>     are (a developer's checkout, not CI).
+> - **Agents' context.** The staff block and the brief now point to `lore
+>   task open`. The brief lists open tasks (up to four). `lore check`
+>   reports records that don't add up.
+> - **Not covered by tests:** the owner's prompts at a real terminal for
+>   dropping a role, accepting a block, reviewing as the owner and
+>   settling a conflict, as in slice 3. They're tested through the gate.
+>   The HUD's refusal is tested on the board store; the UI e2e passes
+>   but doesn't drag a linked card.
+
 ## Brief acceptance criteria → where they're shown
 
 | Brief §12 criterion | Slice / test |
@@ -788,8 +897,8 @@ needs no new feature release.
 | Invalid, incompatible, tampered or unapproved rejected with diagnostics | 1–3 |
 | No override of core; no load-order wins | 1–2: reserved ids, shuffle test |
 | Identical inputs give identical results | 2: determinism test |
-| Tasks inherit requirements; completion can't bypass | 5 |
-| Missing capability or failed check shows as blocked or unverified | 5 |
+| Tasks inherit requirements; completion can't bypass | 5: role can't be dropped, close refused, HUD done refusal, guard E4/E5 |
+| Missing capability or failed check shows as blocked or unverified | 5: missing capability blocked; built-in and validator checks blocked |
 | Research and validators can't run code or change governance | 3, 6; D4 |
 | History preserved; claims keep their policy context | 3, 5: rollback, migrate |
 | Existing installs keep working | 3: no-lock byte-identical; update test |

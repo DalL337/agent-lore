@@ -11,7 +11,7 @@
 // name, and an owner's decision on a declared conflict travels with the
 // requirements it settles instead of removing one.
 
-import { type Decision, type ProjectConfig, type ProjectFile } from './project.ts';
+import { emptyConfig, type Decision, type ProjectConfig, type ProjectFile } from './project.ts';
 import {
   ITEM_ID,
   ok,
@@ -147,7 +147,7 @@ export interface Resolution {
   clean: boolean;
 }
 
-const EMPTY: ProjectConfig = { schema: SCHEMA, profiles: [], pins: {}, parameters: {}, resolutions: [] };
+const EMPTY: ProjectConfig = emptyConfig();
 const idOf = (ref: string) => ref.slice(0, ref.indexOf('@'));
 const versionOf = (ref: string) => ref.slice(ref.indexOf('@') + 1);
 const pair = (a: string, b: string) => [a, b].sort(order) as [string, string];
@@ -489,6 +489,14 @@ export function resolve(set: Pick<UnitSet, 'find'>, project: ProjectFile): Resol
   }
   config.resolutions.forEach((d, i) => {
     if (!decided.has(i)) warn(`resolutions[${i}]`, `nothing hired declares ${d.between[0]} and ${d.between[1]} in conflict, so the decision settles nothing`);
+  });
+
+  // ── Waivers (slice 5): a task can except only a waivable requirement of what's hired.
+  config.waivers.forEach((w, i) => {
+    const carried = [...contents.values()].filter((q) => q.id === w.requirement);
+    const fixed = carried.find((q) => !q.waivable);
+    if (!carried.length) warn(`waivers[${i}]`, `nothing hired carries ${w.requirement}, so the waiver excepts nothing`);
+    else if (fixed) error(`waivers[${i}]`, `${w.requirement} isn't waivable (${fixed.from}): no task can except it, whatever project.json says`);
   });
 
   // ── What blocks each role.

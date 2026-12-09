@@ -42,7 +42,7 @@ import {
   type Lock,
   type LockStatus,
 } from './lock.ts';
-import { PROJECT_FILE, readProject, type ProjectConfig, type ProjectFile } from './project.ts';
+import { PROJECT_FILE, readProject, type ProjectConfig, type ProjectFile, type Waiver } from './project.ts';
 import { resolve, type Resolution } from './resolve.ts';
 import { compareVersions, DOCS, MANIFESTS, MAX_TEXT, ok, order, type Unit } from './schema.ts';
 import { hiddenCode, loadUnits, lookup, type RepoUnits } from './units.ts';
@@ -162,6 +162,30 @@ function waiting(res: Resolution, set: RepoUnits, ledger: Ledger): { unapproved:
 }
 
 const suspendedLine = (s: Read) => `  ✗ ${s.ref} is suspended (${s.at.slice(0, 10)}, ${s.by}${s.note ? `: ${s.note}` : ''})`;
+
+/** A project.json's waivers, read from the copy a ledger entry keeps (or the file as read). */
+function waiversIn(project: unknown): Waiver[] {
+  const list = (project as { waivers?: unknown } | null | undefined)?.waivers;
+  return Array.isArray(list) ? list.filter((w): w is Waiver => typeof w?.requirement === 'string') : [];
+}
+
+/**
+ * The waivers a change of project.json adds and drops. A new waiver lets
+ * tasks except a requirement, so it loosens, and the owner acknowledges it
+ * with the rest of what loosens (slice 5).
+ */
+function waiverChanges(before: unknown, after: unknown): { lines: string[]; loosens: string[] } {
+  const key = (w: Waiver) => JSON.stringify([w.requirement, w.tasks ?? null]);
+  const was = new Set(waiversIn(before).map(key));
+  const now = new Set(waiversIn(after).map(key));
+  const added = waiversIn(after).filter((w) => !was.has(key(w)));
+  const dropped = waiversIn(before).filter((w) => !now.has(key(w)));
+  const lines = [
+    ...added.map((w) => `  + waiver of ${w.requirement} (${w.tasks ? `tasks ${w.tasks.join(', ')}` : 'every task'}): ${w.reason} · loosens`),
+    ...dropped.map((w) => `  − waiver of ${w.requirement}`),
+  ];
+  return { lines: lines.length ? ['Waivers:', ...lines] : [], loosens: added.map((w) => `waiver:${w.requirement}`) };
+}
 
 /** Ask the owner to type `word`; true when they did. */
 async function typed(gate: Gate, question: string, word: string): Promise<boolean> {
@@ -349,17 +373,21 @@ export async function activate(act: Act): Promise<Outcome> {
   const draft = lockFrom(res, new Map(res.units.map((u) => [u.digest, approvalOf(s.ledger, u.digest)!.hash])), timeOf(act));
   if (current && sameStaff(current, draft) && !s.status.problems.length) return { ok: true, lines: ['Already active: the lock matches what project.json hires.'] };
   const diff = diffRequirements(current?.requirements ?? [], draft.requirements);
+  const raw = rawProject(set);
+  const waivers = waiverChanges(current ? lockings(s.ledger).at(-1)?.project : undefined, raw);
+  const loosens = [...diff.loosens, ...waivers.loosens];
   const lines = [
     `Activate: ${res.hired.join(', ')} · ${res.roles.length} role${res.roles.length === 1 ? '' : 's'} · ${res.units.length} unit${res.units.length === 1 ? '' : 's'}${current ? ` (replacing the lock of ${current.activated.slice(0, 10)})` : ''}`,
     ...unitLines(current?.units ?? [], res.units),
     ...describeDiff(diff),
+    ...waivers.lines,
     ...res.roles.map((r) => `  role ${r.key}: ${r.professional}`),
   ];
   if (!gate.terminal) return refuse(lines, 'Activation', 'lore profile activate');
   flush(lines, gate);
-  if (!(await acceptLoosening(gate, diff.loosens, lines))) return { ok: false, lines };
+  if (!(await acceptLoosening(gate, loosens, lines))) return { ok: false, lines };
   if (!(await typed(gate, 'Activate this staff?', 'activate'))) return { ok: false, lines: [...lines, 'Not activated.'] };
-  const { copied } = lockIn(act, s, res, { event: 'activate', loosens: diff.loosens.length ? diff.loosens : undefined }, rawProject(set));
+  const { copied } = lockIn(act, s, res, { event: 'activate', loosens: loosens.length ? loosens : undefined }, raw);
   if (copied.length) lines.push(`Copied from LORE's catalog into ${set.labels.project}/: ${copied.join(', ')}.`);
   lines.push(`Activated: ${set.labels.project}/${LOCK_FILE} written, and recorded in ${s.ledger.where}.`);
   return { ok: true, lines, regenerate: true };
@@ -491,10 +519,12 @@ export async function rollback(act: Act, prefix?: string): Promise<Outcome> {
   }
   const current = s.status.file.lock;
   const diff = diffRequirements(current?.requirements ?? [], lock.requirements);
-  lines.push(...unitLines(current?.units ?? [], lock.units), ...describeDiff(diff));
+  const waivers = waiverChanges(last.project, entry.project);
+  const loosens = [...diff.loosens, ...waivers.loosens];
+  lines.push(...unitLines(current?.units ?? [], lock.units), ...describeDiff(diff), ...waivers.lines);
   if (!gate.terminal) return refuse(lines, 'Rollback', `lore profile rollback ${shortDigest(entry.lock!).slice('sha256:'.length)}`);
   flush(lines, gate);
-  if (!(await acceptLoosening(gate, diff.loosens, lines))) return { ok: false, lines };
+  if (!(await acceptLoosening(gate, loosens, lines))) return { ok: false, lines };
   if (!(await typed(gate, 'Restore this lock and the project.json it was activated with?', 'rollback'))) return { ok: false, lines: [...lines, 'Not rolled back.'] };
   if (entry.project !== null && entry.project !== undefined) writeJson(path.join(set.projectDir, PROJECT_FILE), entry.project);
   appendEntry(set.projectDir, s.ledger, {
@@ -504,7 +534,7 @@ export async function rollback(act: Act, prefix?: string): Promise<Outcome> {
     lock: entry.lock,
     state: lock,
     project: entry.project,
-    loosens: diff.loosens.length ? diff.loosens : undefined,
+    loosens: loosens.length ? loosens : undefined,
   });
   writeLock(set.projectDir, lock);
   lines.push(`Rolled back: ${set.labels.project}/${LOCK_FILE} and ${s.project.where} are as they were on ${lock.activated.slice(0, 10)}, and ${s.ledger.where} records it.`);
@@ -565,7 +595,8 @@ export async function unsuspend(act: Act, query: string, opts: { reason?: string
 // ── status ──────────────────────────────────────────────────────────
 
 const RECENT_DAYS = 14;
-const OWNER_ACTS: Record<string, string> = { approve: 'approved', activate: 'activated', remove: 'removed', rollback: 'rolled back to', unsuspend: 'lifted the suspension of', upgrade: 'switched project.json to' };
+const OWNER_ACTS: Record<string, string> = { approve: 'approved', activate: 'activated', remove: 'removed', rollback: 'rolled back to', unsuspend: 'lifted the suspension of', upgrade: 'switched project.json to', task: 'acted on' };
+const TASK_ACTS: Record<string, string> = { scope: 'decided the scope of', review: 'reviewed', settle: 'settled a conflict in' };
 
 /** The owner's recent acts, newest first, as short phrases. */
 export function ownerActs(ledger: Ledger, now: Date, days = RECENT_DAYS): string[] {
@@ -574,6 +605,7 @@ export function ownerActs(ledger: Ledger, now: Date, days = RECENT_DAYS): string
     .filter((e) => e.by === 'owner' && OWNER_ACTS[e.event] && Date.parse(e.at) >= since)
     .reverse()
     .map((e) => {
+      if (e.event === 'task') return `${e.at.slice(0, 10)} ${e.act === 'migrate' ? `moved task ${e.task} to the current lock` : `${TASK_ACTS[e.act!]} task ${e.task}`}`;
       const lock = e.state as Lock | undefined;
       const what = e.event === 'approve' ? `${e.ref} (${shortDigest(e.digest!)})` : e.event === 'remove' || e.event === 'upgrade' || e.event === 'unsuspend' ? e.ref : lock?.hired.join(', ') || 'nothing hired';
       return `${e.at.slice(0, 10)} ${OWNER_ACTS[e.event]} ${what}`;

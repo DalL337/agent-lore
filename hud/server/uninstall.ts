@@ -176,8 +176,10 @@ export function planUninstall(options: UninstallOptions): InitPlan[] {
           }
         }
       } else if (all) p.drop(full, 'yours (--all)', '.lore/ (--all)');
-      else theirs.push(rel);
+      else if (!rel.startsWith('tasks/')) theirs.push(rel);
     }
+    const tasks = all ? 0 : files.filter((rel) => rel.startsWith('tasks/')).length;
+    if (tasks) theirs.push(`tasks/ (${tasks} task record${tasks === 1 ? '' : 's'})`);
     if (theirs.length) {
       dotKept = true;
       kept.push(`.lore/: ${theirs.join(', ')}; yours, so it stays (\`lore uninstall --all\` removes it)`);

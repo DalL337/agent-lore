@@ -16,6 +16,7 @@ import { createJournalIndex } from './journals.ts';
 import { ownerActs } from './profiles/lifecycle.ts';
 import { lockStatus } from './profiles/lock.ts';
 import { readProject } from './profiles/project.ts';
+import { doneRefusal, openTasks, TASKS_DIR } from './profiles/tasks.ts';
 import { createRepoState } from './repo.ts';
 
 export { getJson, resolveConfig, type HudConfig, type HudInstance };
@@ -28,6 +29,16 @@ export { readProject } from './profiles/project.ts';
 export { resolve as resolveProfiles } from './profiles/resolve.ts';
 export { activate, approve, awaitingOwner, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
 export { describeStaffing, discover as discoverStaffing, hireChoices, hireHint, pickProfiles } from './profiles/staffing.ts';
+export {
+  close as closeTask,
+  conflict as taskConflict,
+  migrate as migrateTask,
+  open as openTask,
+  rescope as rescopeTask,
+  review as reviewTask,
+  setStatus as setTaskStatus,
+  show as showTask,
+} from './profiles/tasks.ts';
 
 export interface StartOptions {
   repo: string;
@@ -70,8 +81,11 @@ function defaultClientDir(): string | null {
   return null;
 }
 
+/** Task records (slice 5): in the data folder, private like the board. */
+export const tasksDirOf = (config: HudConfig) => path.join(config.dataDir, TASKS_DIR);
+
 function services(config: HudConfig, version: string) {
-  const board = createBoardStore(config.boardPath);
+  const board = createBoardStore(config.boardPath, { doneRefusal: (id) => doneRefusal(tasksDirOf(config), id) });
   const policyNames = () => listPolicies(config).map((p) => ({ name: p.name, stem: path.basename(p.path, '.md') }));
   const journals = createJournalIndex(config.journalsDir, policyNames);
   const meta = (): HudMeta => ({
@@ -139,6 +153,7 @@ export async function startHud(options: StartOptions): Promise<RunningHud> {
 const MAX_TITLES = 6;
 const MAX_ROLES = 6;
 const MAX_ACTS = 4;
+const MAX_TASKS = 4;
 
 /**
  * The hired staff in a few lines: the roles the owner activated, what
@@ -155,8 +170,13 @@ function staffLines(config: HudConfig, cli: string): string[] {
     const roles = lock.roles.slice(0, MAX_ROLES).map((r) => `${r.role} (${r.professional})`);
     const more = lock.roles.length > MAX_ROLES ? ` · +${lock.roles.length - MAX_ROLES}` : '';
     out.push(
-      `Staff (lore/profiles/lock.json, activated ${lock.activated.slice(0, 10)}): ${roles.join(' · ')}${more}. Before working in a role's scope, read its requirements: \`${cli} profile show <professional>\`.`,
+      `Staff (lore/profiles/lock.json, activated ${lock.activated.slice(0, 10)}): ${roles.join(' · ')}${more}. Before working in a role's scope, open a task: \`${cli} task open <id> --paths <globs> --by <your id>\` lists what applies.`,
     );
+    const open = openTasks(tasksDirOf(config));
+    if (open.length) {
+      const some = open.slice(0, MAX_TASKS).map((t) => `${t.id} (${t.open ? `${t.open} open` : 'ready to close'})`);
+      out.push(`Tasks: ${open.length} open: ${some.join(' · ')}${open.length > MAX_TASKS ? ` · +${open.length - MAX_TASKS}` : ''} (\`${cli} task show\`).`);
+    }
   } else if (!status.file.exists) {
     const project = readProject(status.projectDir, status.label, []);
     const hired = project.config?.profiles ?? [];

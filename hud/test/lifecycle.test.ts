@@ -146,7 +146,7 @@ test('the owner approves and activates: the catalog units are copied in, and the
   const block = staffBlock(status);
   assert.match(block, /^## Hired staff\n/);
   assert.match(block, /- \*\*qa\*\* \(shop@1\.0\.0\): tester@1\.0\.0 · paths src\/\*\* · kinds work\n/);
-  assert.match(block, /`lore profile show <professional>`/);
+  assert.match(block, /`lore task open <id> --paths <globs> \[--kind <kind>\] --by <your agent id>`/);
 
   assert.match(text((await activate(act(root, catalog, owner()))).lines), /Already active/);
   assert.equal(describeStatus(load(root, catalog)).ok, true);
