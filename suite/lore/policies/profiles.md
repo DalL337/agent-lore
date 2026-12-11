@@ -88,8 +88,15 @@ override the policies above them (LORE.md §1).
    }
    ```
 
-   `lore probe propose --by <you>` checks that every path it cites exists
-   and keeps it in `.lore/probe/`. The owner chooses for each: **hire**,
+   Keep each text field to one line, within its limit: `kind.name` and
+   `title` 80 characters, `why` 400, `covered` 200, and each `paths`
+   glob 120. An `id` is a short slug (a–z, 0–9, `-`). A proposal names
+   at most 30 professionals, and each `evidence` or `paths` list holds
+   at most 12. Evidence paths are relative to the repository's root,
+   exist in it, and stay out of `.git/` and `.lore/`.
+
+   `lore probe propose --by <you>` checks all of this and keeps the
+   proposal in `.lore/probe/`. The owner chooses for each: **hire**,
    **keep to my rules**, or **not now**, in the HUD's Staff panel, or by
    telling you, and you record it: `lore probe choose <id> hire|rules|later
    --by <you>`. Choosing isn't an owner-gated act, because nothing becomes
