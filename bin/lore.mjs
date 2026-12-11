@@ -9,11 +9,12 @@
 //   lore connect    [claude|codex] [--repo <path>]
 //   lore memory     seed|check <memory-dir> [--repo <path>]
 //   lore profile    list|show <id>[@<version>]|validate [<id>…]|resolve [--json]|status [--repo <path>]
+//   lore profile    new <id> [--extends <id>] [--profile] [--from <id@version> --version <x.y.z>] [--title <text>] --by <agent-id>
 //   lore profile    review <id> --by <agent-id> --verdict pass|changes [--note <text>]
 //   lore profile    approve [<id>…]|activate|remove <profile>|upgrade <profile> [--to <version>]|rollback [<digest>]
 //   lore profile    suspend <id> --by <agent-id> --reason <text>|unsuspend <id>
 //   lore task       open [<id>] --paths <globs> [--kind <k>] [--add <roles>] [--card <id>] --by <agent-id>|show [<id>]
-//   lore task       status <id> <item> <status> --by <agent-id> [--evidence <where>] [--reason <text>]
+//   lore task       status <id> <item> <status> --by <agent-id> [--evidence <where>] [--reason <text>]|check <id> --by <agent-id>
 //   lore task       review <id> --as <role> --by <agent-id> --verdict pass|changes [--note <text>]
 //   lore task       rescope <id> [--paths …] [--kind <k>|--no-kind] [--add <roles>] [--drop <roles>] --by <agent-id>|owner
 //   lore task       conflict <id> <a> <b> --note <text> --by <agent-id>|conflict <id> --settle <n> --note <text> --by owner
@@ -86,6 +87,7 @@ function cliFor(server, repo) {
 const VALUED = new Set([
   '--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to', '--profiles',
   '--paths', '--kind', '--add', '--drop', '--card', '--evidence', '--as', '--settle',
+  '--extends', '--version', '--from', '--title',
 ]);
 const positionals = args.filter((a, i) => !a.startsWith('--') && !VALUED.has(args[i - 1]));
 const flag = (name) => args.includes(name);
@@ -437,7 +439,7 @@ async function ownerStaffing(server, main, hired) {
     return;
   }
   console.log('');
-  const activated = await server.activate({ set: load(), gate });
+  const activated = await server.activate({ set: load(), gate, suiteDir });
   for (const line of activated.lines) console.log(line);
   if (activated.regenerate) regenerate(server, main);
 }
@@ -548,7 +550,7 @@ async function handOff(server, main, here) {
   const agent = settingsOf(main).agent;
   if (!server.isAgentId(agent) || !boardEmpty(main)) return;
   const name = server.AGENT_NAMES[agent];
-  const prompt = server.handoffPrompt(agent, here === main ? 'node .lore/lore.mjs' : `node ${slashed(main)}/.lore/lore.mjs`);
+  const prompt = server.handoffPrompt(agent, here === main ? 'node .lore/lore.mjs' : `node ${slashed(main)}/.lore/lore.mjs`, server.barebonesHires(main));
   const launch = server.agentLaunch(agent, prompt);
   if ('file' in launch && process.stdin.isTTY && process.stdout.isTTY) {
     if (flag('--yes') || (await confirm(`? Open ${name} now to fill the board with you? (Y/n) `))) {
@@ -672,15 +674,16 @@ function regenerate(server, repo) {
 }
 
 const READING = ['list', 'show', 'validate', 'resolve', 'status'];
-const ACTS = ['review', 'approve', 'activate', 'remove', 'upgrade', 'rollback', 'suspend', 'unsuspend'];
+const ACTS = ['new', 'review', 'approve', 'activate', 'remove', 'upgrade', 'rollback', 'suspend', 'unsuspend'];
 
 /**
  * `lore profile …`: the profiles and professionals this repository can see,
  * in LORE's catalog and its own lore/profiles/; what the ones project.json
- * hires add up to; and the acts that put them to work (review, approve,
- * activate, remove, upgrade, rollback, suspend, unsuspend). The acts that
- * change what's active need the owner at a terminal
- * (hud/server/profiles/lifecycle.ts).
+ * hires add up to; drafting a new one (lore/policies/profiles.md,
+ * hud/server/profiles/authoring.ts); and the acts that put them to work
+ * (review, approve, activate, remove, upgrade, rollback, suspend,
+ * unsuspend). The acts that change what's active need the owner at a
+ * terminal (hud/server/profiles/lifecycle.ts).
  */
 async function profile() {
   const server = await loadServer();
@@ -722,9 +725,10 @@ async function profile() {
       if (names.length !== 1) fail(`usage: lore profile ${action} <id>[@<version>]`);
       return names[0];
     };
-    const act = { set, gate: ownerGate() };
+    const act = { set, gate: ownerGate(), suiteDir };
     const outcome =
-      action === 'review' ? await server.review(act, one(), { by: option('--by'), verdict: option('--verdict'), note: option('--note') })
+      action === 'new' ? await server.newProfileUnit(act, names[0], { by: option('--by'), extends: option('--extends'), profile: flag('--profile'), version: option('--version'), from: option('--from'), title: option('--title') })
+      : action === 'review' ? await server.review(act, one(), { by: option('--by'), verdict: option('--verdict'), note: option('--note') })
       : action === 'approve' ? await server.approve(act, names)
       : action === 'activate' ? await server.activate(act)
       : action === 'remove' ? await server.removeProfile(act, one())
@@ -741,12 +745,12 @@ async function profile() {
     for (const line of server.describeList(set, set.labels)) console.log(line);
     return;
   }
-  const { lines, failed } = server.describeValidation(set, names.length ? [...new Set(names.map(find))] : undefined);
+  const { lines, failed } = server.validateHere(set, names.length ? [...new Set(names.map(find))] : undefined);
   for (const line of lines) console.log(line);
   if (failed) process.exit(1);
 }
 
-const TASK_ACTIONS = ['open', 'show', 'status', 'review', 'rescope', 'conflict', 'close', 'migrate'];
+const TASK_ACTIONS = ['open', 'show', 'status', 'check', 'review', 'rescope', 'conflict', 'close', 'migrate'];
 
 /**
  * `lore task …`: the hired staff applied to one piece of work
@@ -775,6 +779,7 @@ async function task() {
     action === 'open' ? await server.openTask(act, { id, card: option('--card'), paths: option('--paths'), kind: option('--kind'), add: option('--add'), by })
     : action === 'show' ? server.showTask(act, id)
     : action === 'status' ? await server.setTaskStatus(act, need(), rest[0], rest[1], { by, evidence: option('--evidence'), reason: option('--reason') })
+    : action === 'check' ? await server.checkTask(act, need(), { by })
     : action === 'review' ? await server.reviewTask(act, need(), { as: option('--as'), by, verdict: option('--verdict'), note: option('--note') })
     : action === 'rescope' ? await server.rescopeTask(act, need(), { paths: option('--paths'), kind: option('--kind'), noKind: flag('--no-kind'), add: option('--add'), drop: option('--drop'), by })
     : action === 'conflict' ? await server.taskConflict(act, need(), { ends: rest, note: option('--note'), by, settle: option('--settle') })
@@ -980,6 +985,7 @@ const USAGE = `lore ${version}
   lore profile    the profiles and professionals here and in LORE's catalog: list · show <id> · validate (exit 1 on an error)
                   · resolve [--json]: what lore/profiles/project.json hires adds up to (exit 1 unless it resolves cleanly)
                   · status: the lock, its roles, drift, and what waits for the owner
+                  · new <id> [--extends <professional>] [--profile] [--from <id@version> --version <x.y.z>] --by <agent-id>: a draft in lore/profiles/
                   · review <id> --by <agent-id> --verdict pass|changes · suspend <id> --by <agent-id> --reason <text>
                   · upgrade <profile> [--to <version>]: the requirement diff (the owner switches project.json at a terminal)
                   · the owner, at a terminal: approve [<id>…] · activate · remove <profile> · rollback [<digest>] · unsuspend <id>
@@ -987,6 +993,7 @@ const USAGE = `lore ${version}
                   · open [<id>] --paths <globs> [--kind <k>] [--add <roles>] [--card <card-id>] --by <agent-id>: what applies, and the claim suffix
                   · show [<id>]: every task, or one with each item's text and status
                   · status <id> <item> satisfied|failed|blocked|n/a|excepted|pending --by <agent-id> [--evidence <where>] [--reason <text>]
+                  · check <id> --by <agent-id>: run its built-in checks here and record what they find (exit 1 if one fails)
                   · review <id> --as <role> --by <agent-id> --verdict pass|changes [--note <text>]: from someone who didn't work on it (D2)
                   · rescope <id> [--paths <globs>] [--kind <k> | --no-kind] [--add <roles>] --by <agent-id>
                   · conflict <id> <role-or-item> <role-or-item> --note <text> --by <agent-id>: blocks those roles until the owner decides

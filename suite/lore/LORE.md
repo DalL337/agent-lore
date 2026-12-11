@@ -73,6 +73,7 @@ execution error.
 | More than one agent may touch this repo; starting or ending a session in a shared repo; handing work off | `lore/policies/orchestration.md` (with `lore/policies/memory.md`) |
 | Starting, moving, or finishing a unit of work when the board is the work-status record; filling an empty board | `lore/policies/board.md` |
 | Adding, upgrading, or replacing dependencies, frameworks, or languages; any stack question | `lore/policies/tooling.md` |
+| Hiring, refining, or writing a profile or professional; reviewing one for someone else | `lore/policies/profiles.md` — journal first; a draft stays inactive until an independent review and the owner's approval |
 
 A task matching multiple rows loads multiple policies. A code slice that
 ends in a PR loads implementation + git + verification; an investigation

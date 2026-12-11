@@ -15,6 +15,7 @@
 
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { addProfilesPolicy, sourceErrors } from './authoring.ts';
 import { digestFiles, normalizeText, shortDigest } from './digest.ts';
 import {
   AGENT_ID,
@@ -62,6 +63,8 @@ export interface Act {
   gate: Gate;
   /** The clock, for the ledger's times. */
   now?: () => Date;
+  /** LORE's suite (suite/lore/), for the policy the first activation adds. */
+  suiteDir?: string;
 }
 
 export interface Outcome {
@@ -244,7 +247,7 @@ export async function review(act: Act, query: string, opts: { by?: string; verdi
   if (opts.verdict !== 'pass' && opts.verdict !== 'changes') return { ok: false, lines: [...lines, '--verdict is pass or changes.'] };
   const bad = noteProblem(opts.note, '--note');
   if (bad) return { ok: false, lines: [...lines, `${bad}.`] };
-  if (opts.verdict === 'pass' && !ok(unit)) {
+  if (opts.verdict === 'pass' && (!ok(unit) || (unit.origin === 'project' && sourceErrors(set, unit).length))) {
     return { ok: false, lines: [...lines, `It has errors, so it can't pass: \`lore profile validate ${unit.ref}\` lists them.`] };
   }
   const author = authorOf(s.ledger, unit.ref);
@@ -270,9 +273,11 @@ function blockedApproval(set: RepoUnits, ledger: Ledger, unit: Unit): string | n
   const held = suspensions(ledger).get(unit.ref);
   if (held) return `is suspended (${held.at.slice(0, 10)}, ${held.by}${held.note ? `: ${held.note}` : ''})`;
   if (fromCatalog(set, unit)) return null;
+  const sources = sourceErrors(set, unit);
+  if (sources.length) return `${sources[0].message}: \`lore profile validate ${unit.ref}\``;
   const last = reviewsOf(ledger, unit.digest).at(-1);
   if (!last) {
-    return `was written or adapted here, so it needs an independent review of these files first: an agent other than its author runs \`lore profile review ${unit.ref} --by <its id> --verdict pass\` (D2)`;
+    return `was written or adapted here, so it needs an independent review of these files first: \`lore profile review ${unit.ref} --verdict pass\` by an agent other than its author (\`--by <its id>\`), or by the owner at a terminal (\`--by owner\`) (D2)`;
   }
   if (last.verdict === 'changes') return `its last review (${last.by}, ${last.at.slice(0, 10)}) asked for changes${last.note ? `: ${last.note}` : ''}`;
   return null;
@@ -390,6 +395,8 @@ export async function activate(act: Act): Promise<Outcome> {
   const { copied } = lockIn(act, s, res, { event: 'activate', loosens: loosens.length ? loosens : undefined }, raw);
   if (copied.length) lines.push(`Copied from LORE's catalog into ${set.labels.project}/: ${copied.join(', ')}.`);
   lines.push(`Activated: ${set.labels.project}/${LOCK_FILE} written, and recorded in ${s.ledger.where}.`);
+  const policy = addProfilesPolicy(set.root, act.suiteDir);
+  if (policy) lines.push(policy);
   return { ok: true, lines, regenerate: true };
 }
 

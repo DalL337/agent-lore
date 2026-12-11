@@ -533,6 +533,13 @@ export interface LoadOptions {
 
 const slash = (p: string) => p.split(path.sep).join('/');
 
+/** The units a unit names: what a professional extends; whom a profile hires, and the profiles it requires. */
+function referencesOf(u: Unit): string[] {
+  const m = u.manifest;
+  if (!m) return [];
+  return m.kind === 'professional' ? (m.extends ? [m.extends] : []) : [...m.staff.map((s) => s.professional), ...m.requires];
+}
+
 /** Read and check every unit under the two roots. Reading the same files always gives the same result. */
 export function loadUnits(options: LoadOptions): UnitSet {
   const reserved = new Set([...RESERVED, ...(options.reserved ?? [])]);
@@ -552,12 +559,14 @@ export function loadUnits(options: LoadOptions): UnitSet {
     }
     const found: Unit[] = [];
     walkRoot(dir, origin, shown, reserved, { units: found, problems });
-    const setAside = new Set<string>();
+    // Each id set aside, with the policy that sets it aside.
+    const setAside = new Map<string, string>();
+    let kept: Unit[] = [];
     for (const u of found) {
       const first = u.id.split('/')[0];
-      if (!ownPolicies.has(first)) units.push(u);
+      if (!ownPolicies.has(first)) kept.push(u);
       else if (!setAside.has(u.id)) {
-        setAside.add(u.id);
+        setAside.set(u.id, first);
         problems.push({
           level: 'warning',
           where: `${shown}/${u.id}/`,
@@ -565,6 +574,28 @@ export function loadUnits(options: LoadOptions): UnitSet {
         });
       }
     }
+    // A catalog unit that hires, extends or requires one set aside can't be used here either, and the project can't supply it under that name.
+    for (let changed = true; changed; ) {
+      changed = false;
+      const next: Unit[] = [];
+      for (const u of kept) {
+        const needs = referencesOf(u).find((ref) => setAside.has(ref.split('@')[0]));
+        if (!needs) {
+          next.push(u);
+          continue;
+        }
+        const policy = setAside.get(needs.split('@')[0])!;
+        if (!setAside.has(u.id)) setAside.set(u.id, policy);
+        changed = true;
+        problems.push({
+          level: 'warning',
+          where: `${shown}/${u.id}/${u.version}/`,
+          message: `${u.ref} needs ${needs}, which this project's own policy named ${policy} sets aside: LORE leaves it out too. Rename the policy to hire ${u.ref}`,
+        });
+      }
+      kept = next;
+    }
+    units.push(...kept);
   }
   units.sort(byUnit);
   const byRef = new Map<string, Unit>();

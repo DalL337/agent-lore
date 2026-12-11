@@ -479,6 +479,24 @@ through slice 6's own research workflow, one profile at a time, and ship
 as catalog content in 0.4.1 or similar. Content that needs no schema change
 needs no new feature release.
 
+*(Owner, 2026-12-09: revisit later.)* Lower the CLI bar for new users.
+Taking one profile from draft to active took the owner many commands
+at a terminal, and the slice 6 dogfood showed where the friction is:
+
+- a review per unit, then an approval prompt per unit (typing each name),
+  then activation, for five units;
+- placeholders in LORE's messages and in agents' instructions (`<id>`,
+  `<x.y.z>`) that PowerShell reads as redirection when pasted;
+- hiring with no command of its own: `project.json` is edited by hand or
+  by an agent, unless `lore init --profiles` does it;
+- long output, such as nine near-identical warnings about undated
+  sources;
+- an owner's review recorded while an agent's was still running, with no
+  single view of a unit's reviews before approving it.
+
+The owner-gate ruling stands: the owner still decides at a terminal. The
+work is fewer steps to make the same decisions, not fewer decisions.
+
 ## Slice notes
 
 > **Addendum (2026-12-05, slice 1: format and validation).** Built on
@@ -885,6 +903,125 @@ needs no new feature release.
 >   settling a conflict, as in slice 3. They're tested through the gate.
 >   The HUD's refusal is tested on the board store; the UI e2e passes
 >   but doesn't drag a linked card.
+
+> **Addendum (2026-12-09, slice 6: research and authoring).** Built on
+> branch `feat/profile-authoring`. These choices go beyond the plan above
+> and don't change any decision:
+>
+> - **Built-in checks** (`hud/server/profiles/checks.ts`) read files and
+>   run nothing.
+>   - They see only what git lists in the checkout (tracked, or untracked
+>     and not ignored), never LORE's own folders, and they follow no link.
+>   - `heading-present` finds ATX and underlined headings outside fenced
+>     code, ignoring case and runs of spaces. `json-valid` accepts a
+>     byte-order mark. Files over 4 MiB aren't read.
+>   - Parameter values are checked again before a check runs, since the
+>     project sets its own.
+>   - A task's built-in items now start pending. `lore task check` runs
+>     them and records each result as evidence or as the reason it failed;
+>     marking one satisfied by hand is refused. Running checks doesn't make
+>     an agent one of the task's workers, so a reviewer can run them too.
+>   - `lore task close` runs them again before it decides, and records
+>     what they found even when it refuses, so a sealed record says what
+>     held when it closed.
+> - **`lore profile new <id>`** writes a draft that validates: a manifest
+>   with nothing in it yet, and a document saying what goes where.
+>   - `--extends` starts a specialization, `--profile` a profile, and
+>     `--from <id@version> --version <x.y.z>` a later version of the same
+>     unit, copied.
+>   - The ledger records a `draft` entry with the digest and the author, so
+>     the author's own review is refused (slice 3).
+>   - It refuses a reserved id, an id that already exists (naming the
+>     `--from` command), `--by owner` without a terminal, a repository
+>     without `lore/`, and a ledger whose history changed.
+> - **What `lore profile validate` adds** for the repository at hand:
+>   - A source's `path` must be a file here. For a unit written here
+>     that's an error, so its review can't pass and the owner can't approve
+>     it. For LORE's catalog it's a warning, since its sources are LORE's
+>     own policies, which the owner may have taken out.
+>   - An online source in a unit written here that gives neither its
+>     version nor its publication date gets a warning, which says to state
+>     that in the limitations. LORE's catalog is held to that disclosure by
+>     its own tests, since a project can't act on it. A date read that
+>     hasn't come yet is an error.
+>   - A draft written here that adds nothing of its own gets a warning.
+>   - A profile that isn't hired yet is resolved with what `project.json`
+>     hires. The conflicts and errors that hiring it would add show as
+>     warnings, since the owner settles them when hiring.
+> - **The policy** is `lore/policies/profiles.md`, with its dispatch row
+>   in LORE.md, and `profiles` is now reserved like every policy's name.
+>   `lore update` never touches `lore/`, so in an older install the first
+>   draft or the first activation adds the policy and says so. The staff
+>   block points to it.
+> - **The hand-off** gains a step when the active staff hires a base
+>   professional: it names them, offers to refine them, and says research
+>   starts only if the owner says so (R3). Like the rest of the hand-off,
+>   it comes only while the board is empty.
+> - **The dogfood** ran in a scratch Godot repository with LORE 0.3.0
+>   installed, in a research journal under `profiles, research`. It
+>   drafted `qa/playtest@1.0.0`, `designer/level@1.0.0` and `game@1.0.0`
+>   with `lore profile new` and wrote them from primary sources:
+>   - for playtesting, The Level Design Book, NN/g and UC Santa Cruz's
+>     games user research lab;
+>   - for accessibility, the Game Accessibility Guidelines and Xbox
+>     Accessibility Guidelines 3.2;
+>   - for the signals, the Godot, Unreal Engine and Defold manuals.
+>
+>   All three validate, with warnings for the undated sources only.
+>   - **Naming:** D6 writes `design/level`, but the base shipped as
+>     `designer`, and a specialization's id deepens its base's
+>     (`qa/playtest`), so the draft is `designer/level`.
+>   - **Playtest scope:** the plan's sketch gives playtest QA the kinds
+>     `level` and `mechanic`. The draft gives it `playtest` only, because
+>     its requirements need the capability `human-playtester` and every
+>     level task would otherwise wait on people to play. It reaches level
+>     work by reviewing the level designer.
+>   - **Unity isn't a signal:** its manual names folders but no single
+>     file that marks a project, so a Unity project hires `game` by name.
+>
+>   Three things it found in LORE were fixed in this slice:
+>   - `lore profile new` pointed the author at a policy that an older
+>     install lacks, so the first draft now adds it.
+>   - The undated-source warning now says what to do when a page shows no
+>     edition.
+>   - `lore profile status` named only another agent as a draft's
+>     reviewer. It now names the owner too (D2).
+>
+>   **The review round worked as D2 intends.** Codex, an independent
+>   harness, opened every source and asked for changes on all three
+>   units. Each of its claims checked out against the sources:
+>   - the playtest rules forbade the clarifying questions and help for a
+>     stuck player that both cited guides allow;
+>   - a finding was called "reproduced" on weaker evidence than
+>     adversarial-check Rule 5 requires;
+>   - the flashing rule hid a 20% versus 25% difference between its two
+>     sources, and left red undefined;
+>   - player metrics, which are measured, were mixed with building
+>     metrics, which are chosen;
+>   - `game:pillars` used `heading-present`, which passes an empty
+>     section.
+>
+>   The owner had recorded passes a few minutes earlier, but approval
+>   follows the latest review, so it stopped on Codex's concerns. The
+>   units were revised at 1.0.0, still drafts. The policy now says a
+>   built-in check settles only what it checks.
+>
+>   The owner accepted the revised units as they stand, without a second
+>   review round, and they ship in `suite/catalog/`. The journal behind
+>   them is `docs/research/2026-12-09-game-profile.md`, which each unit's
+>   document cites. Catalog content is reviewed in LORE's own pull
+>   request. In a project, a copy identical to the catalog needs only the
+>   owner's approval (slice 3).
+>
+>   Shipping a profile turned up one more fix. A project with its own
+>   policy named `qa` sets the catalog's `qa` units aside, but `game`,
+>   which hires `qa/playtest`, failed validation there. Now a catalog unit
+>   that hires, extends or requires one that was set aside is set aside
+>   too, with a warning naming what it needs.
+> - **Not covered by tests:** the owner's prompts at a real terminal, as
+>   in slices 3 to 5. The test of a link to a file is skipped where the
+>   machine can't make links (Windows without the right); CI on Linux
+>   runs it.
 
 ## Brief acceptance criteria → where they're shown
 

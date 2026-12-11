@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "kind": "professional",
+  "id": "qa/playtest",
+  "version": "1.0.0",
+  "title": "Playtest QA",
+  "description": "QA for games: runs playtests with people who didn't build the work, watches what they do without steering them, and reports what it saw. Extends qa@1.0.0.",
+  "extends": "qa@1.0.0",
+  "requirements": [
+    {
+      "id": "qa/playtest:outside-players",
+      "level": "must",
+      "text": "A round run under this role is played by someone who didn't build the work: a fellow developer for a critique, or, for a public playtest, ideally someone from outside the team. The designer's own self-playtest is useful, but it isn't such a round.",
+      "check": "evidence",
+      "basis": "established-practice",
+      "sources": ["ldb-playtesting"]
+    },
+    {
+      "id": "qa/playtest:observe",
+      "level": "must",
+      "text": "The tester spends most of the session watching the player and taking notes on what they do. The notes keep what the player did apart from what they said, since behaviour outweighs feedback.",
+      "check": "evidence",
+      "basis": "established-practice",
+      "sources": ["ldb-playtesting"]
+    },
+    {
+      "id": "qa/playtest:no-coaching",
+      "level": "must",
+      "text": "While the player plays, the tester doesn't explain the work or apologize for it. Brief clarifying questions about what the player is doing or thinking are fine. The tester steps in only when the player is definitely stuck or the build is broken, and the notes record each time they did.",
+      "check": "review",
+      "basis": "established-practice",
+      "sources": ["ldb-playtesting", "nng-think-aloud"]
+    },
+    {
+      "id": "qa/playtest:method",
+      "level": "should",
+      "text": "Each round says how the player was asked to play: thinking aloud, with the tester prompting them to keep talking, or with minimal prompting as if alone (a blind playtest) and questions afterwards. The two give different evidence, so the findings say which it was.",
+      "check": "evidence",
+      "basis": "established-practice",
+      "sources": ["nng-think-aloud", "ucsc-methods", "ldb-playtesting"]
+    },
+    {
+      "id": "qa/playtest:questions",
+      "level": "should",
+      "text": "Before a round, the tester writes down what it wants to find out (for a level, the experience goals in its plan) and has the debrief questions ready, including questions on whether the player noticed and understood the cues they were meant to.",
+      "check": "evidence",
+      "basis": "recommendation",
+      "sources": ["ldb-playtesting"]
+    },
+    {
+      "id": "qa/playtest:accessibility",
+      "level": "should",
+      "text": "The team's rounds include players with impairments when it can find them, and it asks players for feedback on accessibility.",
+      "check": "evidence",
+      "basis": "recommendation",
+      "sources": ["gag"]
+    }
+  ],
+  "deliverables": [
+    {
+      "id": "qa/playtest:findings",
+      "text": "Each round's record, kept where the work is tracked: the date, the build or commit played, who played (by their relation to the project, with no names or other personal details), what the player did and said while playing, what they said afterwards, each time the tester stepped in, and each finding at its status (qa:status-honest)."
+    }
+  ],
+  "reviews": [],
+  "capabilities": ["human-playtester"],
+  "sources": [
+    {
+      "id": "ldb-playtesting",
+      "title": "Playtesting",
+      "publisher": "The Level Design Book",
+      "retrieved": "2026-12-09",
+      "url": "https://book.leveldesignbook.com/process/blockout/playtesting"
+    },
+    {
+      "id": "nng-think-aloud",
+      "title": "Thinking Aloud: The #1 Usability Tool",
+      "publisher": "Nielsen Norman Group",
+      "published": "2012-01-15",
+      "retrieved": "2026-12-09",
+      "url": "https://www.nngroup.com/articles/thinking-aloud-the-1-usability-tool/"
+    },
+    {
+      "id": "ucsc-methods",
+      "title": "Testing Methods",
+      "publisher": "Games User Research lab, UC Santa Cruz",
+      "retrieved": "2026-12-09",
+      "url": "https://gur.ucsc.edu/testing-methods"
+    },
+    {
+      "id": "gag",
+      "title": "Game Accessibility Guidelines: full list",
+      "publisher": "Game Accessibility Guidelines",
+      "retrieved": "2026-12-09",
+      "url": "https://gameaccessibilityguidelines.com/full-list/"
+    }
+  ],
+  "limitations": "Drawn from four sources read on 2026-12-09: The Level Design Book's playtesting page, two pages on usability and games user research test methods, and the Game Accessibility Guidelines. Three of them show no date or version, so the date each was read is the only edition on record. Keeping players' names and personal details out of the record is this unit's own privacy choice, not its sources'. It doesn't cover recruiting players or their consent, remote playtests, telemetry or biometrics, or how many players a round needs: NN/g's five-user advice is about websites and wasn't carried over."
+}

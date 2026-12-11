@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "kind": "profile",
+  "id": "game",
+  "version": "1.0.0",
+  "title": "Game",
+  "description": "Staffs a game project: a level designer for its levels, and a playtest QA who runs its playtests and reviews the level work.",
+  "signals": [
+    { "file": "**/project.godot" },
+    { "file": "**/*.uproject" },
+    { "file": "**/game.project" }
+  ],
+  "staff": [
+    {
+      "role": "level-designer",
+      "professional": "designer/level@1.0.0",
+      "scope": { "paths": ["param:game:levels"], "kinds": ["level"] }
+    },
+    {
+      "role": "playtest-qa",
+      "professional": "qa/playtest@1.0.0",
+      "scope": { "kinds": ["playtest"] }
+    }
+  ],
+  "reviews": [{ "of": "level-designer", "by": "playtest-qa" }],
+  "requirements": [
+    {
+      "id": "game:pillars",
+      "level": "should",
+      "text": "The game's design document names its pillars, the two or three themes or features the game is built around, so that each level's plan can point back to them.",
+      "check": "review",
+      "basis": "recommendation",
+      "sources": ["ldb-preproduction"]
+    }
+  ],
+  "parameters": [
+    {
+      "id": "game:levels",
+      "type": "glob",
+      "text": "Where the game's levels are, as a glob relative to the repository.",
+      "default": "levels/**"
+    }
+  ],
+  "sources": [
+    {
+      "id": "ldb-preproduction",
+      "title": "Pre-production",
+      "publisher": "The Level Design Book",
+      "retrieved": "2026-12-09",
+      "url": "https://book.leveldesignbook.com/process/preproduction"
+    }
+  ],
+  "limitations": "Staffs levels and playtests only. It hires no one for a game's systems and mechanics, code, art, audio or story, since LORE's catalog has no such professionals yet. Its one source, The Level Design Book's pre-production page, shows no date or version, so the date it was read is its only edition on record. Its signals cover Godot, Unreal Engine and Defold projects, whose manuals name the file that marks a project. Unity's manual names folders but no single file, so a Unity project, or one built on a web framework, hires game by name. The default for game:levels is a convention, not sourced: a project sets its own in lore/profiles/project.json."
+}

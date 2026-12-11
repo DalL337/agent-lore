@@ -13,6 +13,13 @@ hired and approved there. `lore profile list`, `lore profile show <id>` and
 - `qa@1.0.0` and `designer@1.0.0`: barebones professionals written from
   LORE's own policies, with no outside research. Each one's `ROLE.md`
   explains the discipline; refine either for a domain.
+- `game@1.0.0`, a profile for game projects. It hires two
+  specializations of those, each researched from published sources:
+  `designer/level@1.0.0` for the levels, and `qa/playtest@1.0.0` for
+  playtests and for reviewing the level work. LORE suggests it when a
+  repository has a Godot, Unreal Engine or Defold project file. The
+  research journal behind all three is
+  `docs/research/2026-12-09-game-profile.md` in LORE's repository.
 
 ## Layout
 
@@ -46,3 +53,12 @@ checkout reads the same as any other. Any other edit changes the digest.
 
 `lore profile validate` is the authority on the format: it names every
 problem it finds, with the field it is in.
+
+## Writing one
+
+`lore profile new <id> --extends <base> --by <your id>` starts a
+specialization in the repository's `lore/profiles/` (`--profile` starts a
+profile), and the ledger records who drafted it. The procedure, from the
+research journal to the owner's approval, is `lore/policies/profiles.md`.
+A unit written in a repository applies to nothing until another agent or
+the owner reviews it and the owner approves and activates it.

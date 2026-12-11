@@ -338,6 +338,8 @@ export function staffBlock(status: LockStatus): string {
   if (status.integrity.length) lines.push("`lore check` reports problems with the lock or its ledger: until the owner settles them, treat this staff as unapproved.", '');
   lines.push(
     'Before working in one of these scopes, open a task: `lore task open <id> --paths <globs> [--kind <kind>] --by <your agent id>`. It lists the requirements that apply and gives the suffix for your claim. `lore task close <id>` records the work as done, before its card moves to Done.',
+    '',
+    'Hiring, refining or writing a profile or professional follows `lore/policies/profiles.md`.',
   );
   return `${lines.join('\n')}\n`;
 }

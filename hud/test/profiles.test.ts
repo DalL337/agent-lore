@@ -11,6 +11,8 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { describeList, describeUnit, describeValidation } from '../server/profiles/describe.ts';
 import { canonicalJson, digestFiles, duplicateKeys, normalizeText } from '../server/profiles/digest.ts';
+import { emptyConfig } from '../server/profiles/project.ts';
+import { resolve } from '../server/profiles/resolve.ts';
 import { ok, type Unit, type UnitSet } from '../server/profiles/schema.ts';
 import { loadRepoUnits, loadUnits, lookup } from '../server/profiles/units.ts';
 import { cleanup, emptyRepo } from './helpers.ts';
@@ -70,25 +72,51 @@ async function specialization(changes: Json = {}): Promise<Unit> {
   return unit(set, 'tester/game@1.0.0');
 }
 
-test('the shipped catalog: barebones qa and designer (D6), valid, with no warnings', () => {
+/** The barebones professionals D6 ships, written from LORE's own rules. */
+const BAREBONES = new Set(['qa@1.0.0', 'designer@1.0.0']);
+
+test('the shipped catalog: barebones qa and designer (D6), and the game profile the slice 6 dogfood wrote; valid, with no warnings', () => {
   const set = loadUnits({ catalogDir: CATALOG, reserved: RESERVED });
   assert.deepEqual(
     set.units.map((u) => `${u.ref} ${u.kind}`),
-    ['designer@1.0.0 professional', 'qa@1.0.0 professional'],
+    ['designer@1.0.0 professional', 'designer/level@1.0.0 professional', 'game@1.0.0 profile', 'qa@1.0.0 professional', 'qa/playtest@1.0.0 professional'],
   );
   for (const u of set.units) assert.deepEqual(u.issues, [], `${u.ref} has no issues`);
   assert.deepEqual(set.problems, []);
+  // The game profile hires only what the catalog has, and resolves on its own.
+  const res = resolve(set, { where: 'lore/profiles/project.json', exists: true, digest: '', issues: [], config: { ...emptyConfig(), profiles: ['game@1.0.0'] } });
+  assert.deepEqual(res.conflicts, []);
+  assert.deepEqual(res.roles.map((r) => `${r.role} ${r.professional}`), ['level-designer designer/level@1.0.0', 'playtest-qa qa/playtest@1.0.0']);
 });
 
-test('the catalog cites only LORE’s own policies, and each one ships with the suite', () => {
+test('the barebones professionals cite only LORE’s own policies, and each one ships with the suite', () => {
   const set = loadUnits({ catalogDir: CATALOG, reserved: RESERVED });
-  for (const u of set.units) {
+  for (const u of set.units.filter((x) => BAREBONES.has(x.ref))) {
     for (const s of u.manifest!.sources) {
       assert.equal(s.publisher, 'LORE', `${u.ref} ${s.id} is one of LORE's own rules (no external claims)`);
       assert.equal(s.url, undefined);
       assert.match(s.path!, /^lore\/policies\/[a-z-]+\.md$/);
       assert.ok(existsSync(path.join(SUITE, s.path!.slice('lore/'.length))), `${s.path} ships in suite/lore/`);
     }
+  }
+});
+
+test('the researched catalog units say where each claim comes from: a page read on a date, an undated one disclosed, and the journal in LORE’s repository', () => {
+  const set = loadUnits({ catalogDir: CATALOG, reserved: RESERVED });
+  const researched = set.units.filter((u) => !BAREBONES.has(u.ref));
+  assert.ok(researched.length > 0);
+  for (const u of researched) {
+    const m = u.manifest!;
+    for (const s of m.sources) {
+      assert.match(s.url ?? '', /^https:\/\//, `${u.ref} ${s.id} is a page anyone can open`);
+      assert.match(s.retrieved ?? '', /^\d{4}-\d{2}-\d{2}$/, `${u.ref} ${s.id} says when it was read`);
+      if (s.version === undefined && s.published === undefined) {
+        assert.match(m.limitations ?? '', /only edition on record/, `${u.ref} says ${s.id} shows no edition (profiles policy §3)`);
+      }
+    }
+    const journal = /`(docs\/research\/[\w.-]+\.md)`\s+in\s+LORE's\s+repository/.exec(u.doc ?? '')?.[1];
+    assert.ok(journal, `${u.ref}'s document names its research journal`);
+    assert.ok(existsSync(path.join(SUITE, '..', '..', journal)), `${journal} is in LORE's repository`);
   }
 });
 
@@ -535,7 +563,7 @@ test('the same files give the same result, however they were read; the project�
   assert.deepEqual(summary(second), summary(first));
   assert.deepEqual(
     first.units.map((u) => `${u.ref} ${u.origin}`),
-    ['designer@1.0.0 catalog', 'qa@1.0.0 project', 'qa@1.0.0 catalog', 'tester@1.0.0 project', 'tester/game@1.0.0 project'],
+    ['designer@1.0.0 catalog', 'designer/level@1.0.0 catalog', 'game@1.0.0 catalog', 'qa@1.0.0 project', 'qa@1.0.0 catalog', 'qa/playtest@1.0.0 catalog', 'tester@1.0.0 project', 'tester/game@1.0.0 project'],
   );
   assert.equal(first.find('qa@1.0.0')?.origin, 'project', 'a version in both places is the project’s copy');
   assert.equal(lookup(first, 'qa')?.origin, 'project');
@@ -567,8 +595,17 @@ test('a repository: its lore/profiles/ beside LORE’s catalog; its own policy�
   assert.equal(aside.length, 1);
   assert.equal(aside[0].level, 'warning', 'a warning: the catalog unit is fine, it just can’t be hired here');
   assert.match(aside[0].message, /^this project has its own policy named qa, so here qa's ids would read as that policy's: LORE leaves it out\. Rename the policy to hire qa$/);
+  // What needs a unit set aside is set aside with it, not left to fail: the catalog's game hires qa/playtest.
+  assert.equal(set.find('qa/playtest@1.0.0'), undefined);
+  assert.equal(set.find('game@1.0.0'), undefined);
+  const needs = set.problems.filter((p) => p.where.endsWith('/game/1.0.0/'));
+  assert.deepEqual(
+    needs.map((p) => [p.level, p.message]),
+    [['warning', "game@1.0.0 needs qa/playtest@1.0.0, which this project's own policy named qa sets aside: LORE leaves it out too. Rename the policy to hire game@1.0.0"]],
+  );
   assert.equal(describeValidation(set).failed, false);
   assert.ok(ok(set.find('designer@1.0.0')!));
+  assert.ok(ok(set.find('designer/level@1.0.0')!), 'what doesn’t need qa stays');
 
   // The project's own units still can't use the name.
   const web = path.join(dir, 'lore', 'profiles', 'qa', 'web', '1.0.0');
@@ -582,7 +619,8 @@ test('what the commands print: list, show and validate', async () => {
   const catalog = loadUnits({ catalogDir: CATALOG, reserved: RESERVED });
   const list = describeList(catalog, { catalog: CATALOG, project: 'lore/profiles' }).join('\n');
   assert.match(list, /^This project \(lore\/profiles\/\): none yet\.$/m);
-  assert.match(list, /^ {2}qa@1\.0\.0 {8}professional {2}QA {8}sha256:[0-9a-f]{12}$/m);
+  assert.match(list, /^ {2}qa@1\.0\.0 +professional {2}QA +sha256:[0-9a-f]{12}$/m);
+  assert.match(list, /^ {2}game@1\.0\.0 +profile +Game +sha256:[0-9a-f]{12}$/m);
 
   const shown = describeUnit(catalog.find('qa@1.0.0')!, catalog).join('\n');
   assert.match(shown, /^qa@1\.0\.0 · professional · QA$/m);
