@@ -1023,6 +1023,79 @@ work is fewer steps to make the same decisions, not fewer decisions.
 >   machine can't make links (Windows without the right); CI on Linux
 >   runs it.
 
+> **Addendum (2026-12-10, slice 7: HUD and release).** Built on branch
+> `feat/profile-hud`. The first three choices are the owner's rulings on
+> D1's HUD half; the rest go beyond the plan without changing a decision:
+>
+> - **The owner HUD** (owner ruling, 2026-12-10). The HUD's server
+>   answers anything on the computer, agents included, so an approve
+>   button with no check would be a way around the terminal gate. Only a
+>   HUD whose own process runs at a real terminal (`lore hud --owner`,
+>   checked as `lore profile approve` checks) takes owner acts, and only
+>   from the browser tab it paired.
+>   - The CLI opens that tab with a one-time pass. The pass goes only to
+>     the browser, never to the terminal's output, which an editor's tools
+>     can read. On Windows the link carries one parameter, since `cmd`'s
+>     `start` reads `&` as a second command.
+>   - The page trades the pass for a session kept in the tab's
+>     sessionStorage and sent as a header. A cookie would also reach every
+>     other server on 127.0.0.1, whatever its port. One tab holds the
+>     session at a time: Enter in the terminal opens a new tab and ends
+>     the old one's session.
+>   - A background HUD, the kind `lore init`, `lore update` and agents
+>     start, has no owner at all. The board stays open to everyone, as
+>     before: only the two new acts are gated. (The owner asked first why
+>     the HUD needed a login, and whether agents would lose the board.)
+>   - Not covered: a program that reads the pass from the browser's
+>     launch command in that moment, or drives the owner's browser. The
+>     owner's tab is then refused the link, the terminal reports a pass
+>     offered twice, and every act is in the ledger and the next brief.
+>     This is the same class of risk as an agent faking a terminal.
+> - **The HUD takes approve and activate** (owner ruling). Removing a
+>   profile, rolling back, lifting a suspension, a review signed as the
+>   owner, and the owner's task decisions stay at the terminal.
+> - **The same words as the terminal** (owner ruling): a unit's id to
+>   approve it, `activate`, and `loosen` on its own. The acts run
+>   lifecycle.ts through a gate that answers each question with what was
+>   typed for its word.
+>   - What's approved is the digest the page showed.
+>   - What's activated is the plan the page showed, named by a key over
+>     the staff it would lock, the lock it replaces, project.json and what
+>     loosens. A change to any of them between showing and confirming
+>     refuses the act.
+> - **The ledger** marks the owner's entries made in the HUD `via: hud`,
+>   and the brief and `lore profile status` say "in the HUD". Profiles are
+>   new in 0.4.0, so no older LORE reads such a ledger.
+> - **The owner HUD's terminal** lists each pairing, each act taken in the
+>   HUD, and a pass offered after it was used. `lore update` leaves a
+>   running owner HUD alone, since a restart would end the owner's
+>   session, and says how to restart it. Agents' refusals for approve and
+>   activate name the owner HUD as well as the terminal command.
+> - **The Staff panel** shows what `project.json` hires and the lock
+>   holds, each unit with where it stands and its reviews (the latest
+>   decides), and a page per unit with its requirements, what it
+>   inherits, its sources and its role document.
+>   - Activation shows the requirement diff by id, with each
+>     requirement's text. The text of one that goes comes from the units
+>     the lock holds, which activation copied into `lore/profiles/`. The
+>     diff folds behind its counts unless it's short or something
+>     loosens.
+>   - A unit's page compares its own requirements with another version
+>     of it that the lock holds: the upgrade case. A unit edited in place
+>     has no old files to compare with; it shows as changed since
+>     approval.
+> - **A card's task** shows in its drawer: roles, each item with its
+>   status and evidence, and what else keeps it open. It's read-only, as
+>   only `lore task` writes records.
+> - **Executable validators** wait for a later slice with its own
+>   security review (D4). Nothing in this slice runs a validator.
+> - **Not covered by tests:** the owner HUD at a real terminal (Enter,
+>   Ctrl+C) and a real browser opening its link. The CLI e2e checks the
+>   refusal without a terminal. The API tests make the desk as the CLI
+>   does and drive pairing, approval, activation and loosening through
+>   HTTP. A headless walkthrough paired a tab and took `game@1.0.0` from
+>   hired to active through the page.
+
 ## Brief acceptance criteria → where they're shown
 
 | Brief §12 criterion | Slice / test |

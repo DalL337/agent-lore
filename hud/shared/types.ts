@@ -114,6 +114,8 @@ export interface HudMeta {
   version: string;
   /** The server's process id: how `lore hud` confirms a recorded instance is really this one. */
   pid: number;
+  /** An owner HUD: it runs at the owner's terminal (`lore hud --owner`) and can pair a browser to approve and activate. */
+  owner: boolean;
 }
 
 export interface GhItem {
@@ -148,4 +150,189 @@ export interface RepoState {
   issues: GhItem[];
   release: { tag: string; publishedAt: string; url: string } | null;
   git: GitState | null;
+}
+
+// ── Staff: hired profiles, for the Staff panel (slice 7) ─────────────────
+
+/** Where a unit stands with the owner. */
+export type UnitState = 'active' | 'approved' | 'ready' | 'waiting' | 'changed' | 'suspended';
+
+export interface StaffReview {
+  by: string;
+  at: string;
+  verdict: 'pass' | 'changes';
+  note?: string;
+}
+
+export interface StaffUnit {
+  ref: string;
+  id: string;
+  version: string;
+  kind: 'profile' | 'professional';
+  title: string | null;
+  digest: string;
+  /** The digest's first characters, as the terminal shows it. */
+  short: string;
+  origin: 'catalog' | 'project';
+  /** Its folder, repo-relative or the catalog's. */
+  where: string;
+  /** Identical to LORE's catalog copy: approval doesn't wait for a review. */
+  fromCatalog: boolean;
+  state: UnitState;
+  /** When the owner approved this digest. */
+  approved?: string;
+  /** Why it can't be approved yet, or what changed. */
+  why?: string;
+  /** Reviews of this digest, oldest first: the latest decides. */
+  reviews: StaffReview[];
+  /** Who drafted it, when the ledger says. */
+  author?: string;
+}
+
+export interface StaffRole {
+  key: string;
+  role: string;
+  profile: string;
+  professional: string;
+  scope: { paths: string[]; kinds: string[] };
+  /** suspended, changed since approval. */
+  flags: string[];
+}
+
+/** One line of a requirement diff, by requirement id. */
+export interface DiffLine {
+  /** + added · ↑ raised · ~ text or check changed · ↓ lowered · − removed. */
+  mark: '+' | '↑' | '~' | '↓' | '−';
+  id: string;
+  level: 'must' | 'should';
+  /** Its text, where LORE still has it. */
+  text?: string;
+  loosens: boolean;
+}
+
+export interface StaffActivation {
+  /** Sent back with the owner's confirmation: what's activated is what was shown. */
+  key: string;
+  hired: string[];
+  /** When the lock it replaces was activated; null for the first. */
+  replacing: string | null;
+  units: { ref: string; change: '+' | '−' }[];
+  requirements: DiffLine[];
+  waivers: string[];
+  roles: { key: string; professional: string }[];
+  /** What it lets go of: the owner types `loosen` for it, on its own. */
+  loosens: string[];
+  /** What the owner types, in order, and the question each answers. */
+  confirm: { word: string; question: string }[];
+}
+
+export interface StaffView {
+  project: { where: string; exists: boolean; hired: string[] };
+  lock: { where: string; activated: string; short: string; hired: string[] } | null;
+  roles: StaffRole[];
+  /** What project.json hires and what the lock holds, profiles first. */
+  units: StaffUnit[];
+  activation:
+    | { state: 'none'; lines: string[] }
+    | { state: 'current'; lines: string[] }
+    | { state: 'blocked'; lines: string[]; waiting?: { unapproved: string[]; suspended: string[] } }
+    | { state: 'ready'; plan: StaffActivation };
+  /** What fails `lore check`, and what it reports without failing. */
+  problems: string[];
+  warnings: string[];
+  /** The owner's recent acts in the ledger. */
+  acts: string[];
+  ledger: { where: string; entries: number; intact: boolean } | null;
+  /** Errors reading lore/profiles/ at all. */
+  error?: string;
+}
+
+export interface StaffRequirement {
+  id: string;
+  level: 'must' | 'should';
+  text: string;
+  check: string;
+  basis: string;
+  sources: string[];
+  waivable: boolean;
+  args?: Record<string, string>;
+  conflicts: { with: string; note: string }[];
+}
+
+export interface StaffSource {
+  id: string;
+  title: string;
+  publisher?: string;
+  version?: string;
+  published?: string;
+  retrieved?: string;
+  url?: string;
+  path?: string;
+}
+
+/** Everything about one unit, for its page in the Staff panel. */
+export interface StaffUnitDetail extends StaffUnit {
+  description?: string;
+  limitations?: string;
+  /** Its document (ROLE.md or PROFILE.md), as written. */
+  doc: string | null;
+  docName: string;
+  issues: { level: 'error' | 'warning'; message: string; at?: string }[];
+  /** A professional's chain: what it extends, nearest first. */
+  extends: string[];
+  requirements: StaffRequirement[];
+  inherited: { id: string; level: 'must' | 'should'; from: string }[];
+  deliverables: { id: string; text: string }[];
+  /** A professional's reviews of its work. */
+  workReviews: { id: string; text: string; by: string }[];
+  capabilities: string[];
+  staff: { role: string; professional: string; paths: string[]; kinds: string[] }[];
+  /** A profile's reviews: which role reviews which. */
+  reviewing: { by: string; of: string }[];
+  signals: string[];
+  requires: string[];
+  conflicts: { with: string; note: string }[];
+  parameters: { id: string; type: string; text?: string; bounds: string }[];
+  sources: StaffSource[];
+  /** Against the version the lock holds, when it holds another one: what approving this one changes. */
+  compared: { with: string; lines: DiffLine[] } | null;
+  /** The owner can approve it now: it waits for nothing but the owner. */
+  approvable: boolean;
+}
+
+// ── Tasks, for the card drawer (slice 7) ─────────────────────────────────
+
+export type TaskStatus = 'pending' | 'satisfied' | 'failed' | 'blocked' | 'n/a' | 'excepted';
+
+export interface TaskView {
+  id: string;
+  card?: string;
+  closed: { at: string; by: string } | null;
+  opened: string;
+  by: string;
+  branch: string | null;
+  paths: string[];
+  kind?: string;
+  roles: { key: string; label: string; professional: string; why: string; blocked: string[] }[];
+  items: {
+    id: string;
+    sort: 'requirement' | 'deliverable' | 'obligation' | 'review';
+    level: 'must' | 'should';
+    text: string;
+    check: string;
+    status: TaskStatus;
+    roles: string[];
+    evidence?: string;
+    reason?: string;
+    by?: string;
+    at?: string;
+  }[];
+  /** Its musts still pending, failed or blocked: the items show which. */
+  openMusts: number;
+  /** What else keeps it from closing: the task's own blocks, a role blocked now, a conflict waiting for the owner. */
+  blockers: string[];
+  conflicts: { n: number; between: [string, string]; note: string; settled: boolean }[];
+  /** What doesn't add up in the record: an edit by hand. */
+  problems: string[];
+  claim: string;
 }

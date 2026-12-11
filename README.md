@@ -179,6 +179,12 @@ your repository.
 - **`policies/board.md`** — the LORE board as the work-status record:
   keeping it current, bootstrapping an empty one, and the board file's
   shape (added 2026-10-17).
+- **`policies/profiles.md`** — how staff are hired, refined from
+  research, reviewed and written (added 2026-12-09; see
+  [Profiles](#profiles-the-staff-your-agents-work-as)).
+- **`scripts/profile-check.mjs`** — the guard for profiles: the lock as
+  the owner approved it, task records, and a branch's changes against its
+  tasks (added 2026-12-09).
 - **`policies/reserved/`** — empty scopes that accumulate rules as
   lessons are learned.
 - **`scripts/memory-lint.mjs`** — the suite's first guard: checks
@@ -210,6 +216,56 @@ board file show up live. It writes only to `<repo>/.lore/`, or with
 untouched. It needs Node 20+; GitHub data comes from the `gh` CLI when it
 is available.
 Details: [`hud/README.md`](hud/README.md).
+
+## Profiles: the staff your agents work as
+
+*Added 2026-12-10, in 0.4.0.* LORE's core rules apply to all work. A
+**profile** adds the disciplines a kind of project needs, the way a
+project manager staffs an office: `game` hires a level designer and a
+playtest QA. Each is a **professional** that brings its discipline's
+requirements. Nothing applies until you approve it, every unit is pinned
+by its digest, and every act is recorded in a ledger that shows edits.
+
+- **Hire.** `lore init` recommends profiles from what the repository
+  holds (a `project.godot` points to `game`) and never activates one
+  itself. `--profiles game` selects one in `lore/profiles/project.json`.
+  The catalog ships `qa`, `designer` and `game`.
+- **Approve and activate: yours alone.** You approve each unit at its
+  digest, then activate the staff, which writes `lore/profiles/lock.json`.
+  Agents can't do either: LORE asks you to type a confirmation at a real
+  terminal, and agents' shells have none. Run `lore profile approve` and
+  `lore profile activate` in your terminal, or use the
+  [owner HUD](#the-owner-hud). A unit written or adapted in your
+  repository needs an independent review first, by another agent session
+  or harness, or by you.
+- **Work under it.** Before working in a role's scope, an agent runs
+  `lore task open`, which lists the requirements that apply. `lore task
+  close` refuses while a must is open, and the HUD won't move a linked
+  card to Done until its task closes.
+- **Refine.** `lore profile new` drafts a specialization (`qa/playtest`
+  from `qa`) or a profile of your own, written from research as
+  `lore/policies/profiles.md` describes.
+- **Check.** `lore profile status` shows what's active and what waits for
+  you. `lore check` fails when an approved file changed since you
+  approved it.
+
+### The owner HUD
+
+The HUD's *Staff* panel shows every unit with its reviews, requirements
+and role document, and what activating would change, requirement by
+requirement. To approve and activate there, run this in your own
+terminal:
+
+```sh
+lore hud --owner
+```
+
+It takes over from the background HUD and opens a browser tab through a
+one-time link. That tab can approve and activate, with the same words the
+terminal asks you to type, until you press Ctrl+C. Enter opens a new tab
+and ends the old one's session. Every other HUD, including one an agent
+starts, shows the same pages and can't act. The board works the same in
+both.
 
 ## The philosophy in one paragraph
 

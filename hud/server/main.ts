@@ -10,18 +10,23 @@ import { inboxItems } from '../shared/inbox.ts';
 import type { Board, HudMeta } from '../shared/types.ts';
 import { createBoardStore } from './board.ts';
 import { boardIgnored, defaultPortFor, display, listPolicies, resolveConfig, type HudConfig } from './config.ts';
-import { createHudServer } from './http.ts';
+import { createHudServer, type StaffApi } from './http.ts';
+import { applyPlan, pending, planInit } from './init.ts';
 import { clearInstance, getJson, liveInstance, stopInstance, writeInstance, type HudInstance } from './instance.ts';
 import { createJournalIndex } from './journals.ts';
+import type { OwnerDesk } from './owner.ts';
 import { ownerActs } from './profiles/lifecycle.ts';
 import { lockStatus } from './profiles/lock.ts';
 import { readProject } from './profiles/project.ts';
+import { loadRepoUnits } from './profiles/units.ts';
 import { doneRefusal, openTasks, TASKS_DIR } from './profiles/tasks.ts';
 import { createRepoState } from './repo.ts';
+import { activateInHud, approveInHud, staffView, taskViews, unitDetail } from './staff.ts';
 
 export { getJson, resolveConfig, type HudConfig, type HudInstance };
 export { applyPlan, checkouts, checkRepo, describePlan, InitError, locate, pending, planInit, planWorktree, suiteDrift, type InitPlan } from './init.ts';
 export { planUninstall } from './uninstall.ts';
+export { createOwnerDesk, type OwnerDesk, type OwnerEvents } from './owner.ts';
 export { AGENT_IDS, AGENT_NAMES, agentLaunch, detectAgents, handoffPrompt, isAgentId, onPath } from './agents.ts';
 export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
 export { describeList, describeResolution, describeUnit, describeValidation } from './profiles/describe.ts';
@@ -53,6 +58,14 @@ export interface StartOptions {
   clientDir?: string | null;
   /** Record this server in <data>/hud.json so `lore hud` reuses it and `lore hud stop` finds it. */
   register?: boolean;
+  /**
+   * The owner HUD's desk (`lore hud --owner`, at the owner's terminal): with
+   * it, the browser it pairs can approve and activate. The caller decides
+   * that the owner is there; nothing here stands in for that.
+   */
+  owner?: OwnerDesk;
+  /** The LORE package (holding suite/): its catalog, its suite, and what regenerating the agents' files copies. Found beside this server by default. */
+  packageDir?: string;
 }
 
 export interface RunningHud {
@@ -86,7 +99,53 @@ function defaultClientDir(): string | null {
 /** Task records (slice 5): in the data folder, private like the board. */
 export const tasksDirOf = (config: HudConfig) => path.join(config.dataDir, TASKS_DIR);
 
-function services(config: HudConfig, version: string) {
+/** The LORE package this server came from: the nearest folder above it holding suite/catalog. */
+function defaultPackageDir(): string | null {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 5; i++) {
+    if (existsSync(path.join(dir, 'suite', 'catalog')) && existsSync(path.join(dir, 'package.json'))) return dir;
+    dir = path.dirname(dir);
+  }
+  return null;
+}
+
+/** Whose lore/profiles/ this checkout reads: its own when it has one (a shared lore/), else the main checkout's. */
+const profilesRootOf = (config: HudConfig) => (existsSync(path.join(config.repoRoot, 'lore', 'profiles')) ? config.repoRoot : config.mainRoot);
+
+/**
+ * The Staff panel's reads and the owner's two acts. Each call reads
+ * lore/profiles/ afresh, as each `lore profile` command does. After an
+ * activation the agents' files are regenerated, as the CLI does.
+ */
+function staffApi(config: HudConfig, packageDir: string | null): StaffApi {
+  const suiteDir = packageDir ? path.join(packageDir, 'suite', 'lore') : undefined;
+  const catalogDir = packageDir ? path.join(packageDir, 'suite', 'catalog') : path.join(config.dataDir, 'no-catalog');
+  const load = () => loadRepoUnits({ repo: config.repoRoot, catalogDir, suiteDir });
+  return {
+    view: () => staffView(load()),
+    unit: (ref) => unitDetail(load(), ref),
+    tasks: (card) => taskViews(tasksDirOf(config), profilesRootOf(config), card),
+    approve: (ref, digest, typed) => approveInHud({ set: load(), suiteDir }, ref, digest, typed),
+    async activate(key, answers) {
+      const set = load();
+      const outcome = await activateInHud({ set, suiteDir }, key, answers);
+      if (!outcome.regenerate || !suiteDir) return outcome;
+      try {
+        const planned = planInit({ cwd: set.root, suiteDir, packageDir: packageDir!, sync: true });
+        if (pending(planned)) {
+          applyPlan(planned);
+          const paths = [...new Set(planned.changes.filter((c) => c.kind === 'create' || c.kind === 'update' || c.kind === 'remove').map((c) => c.group ?? c.path))];
+          outcome.lines.push(`Regenerated ${paths.join(', ')}: the agents read the new staff from their next session.`);
+        }
+      } catch (err) {
+        outcome.lines.push(`The agents' files weren't regenerated (${(err as Error).message}): \`lore sync\` does it.`);
+      }
+      return outcome;
+    },
+  };
+}
+
+function services(config: HudConfig, version: string, owner = false) {
   const board = createBoardStore(config.boardPath, { doneRefusal: (id) => doneRefusal(tasksDirOf(config), id) });
   const policyNames = () => listPolicies(config).map((p) => ({ name: p.name, stem: path.basename(p.path, '.md') }));
   const journals = createJournalIndex(config.journalsDir, policyNames);
@@ -98,20 +157,28 @@ function services(config: HudConfig, version: string) {
     boardIgnored: boardIgnored(config),
     version,
     pid: process.pid,
+    owner,
   });
   return { board, journals, meta };
 }
 
 export async function startHud(options: StartOptions): Promise<RunningHud> {
   const config = resolveConfig(options.repo, options.data);
-  const { board, journals, meta } = services(config, options.version ?? 'dev');
+  const { board, journals, meta } = services(config, options.version ?? 'dev', Boolean(options.owner));
   const hud = createHudServer({
     board,
     journals,
     repo: createRepoState(config.repoRoot),
     meta,
+    staff: staffApi(config, options.packageDir ?? defaultPackageDir()),
+    owner: options.owner ?? null,
     clientDir: options.clientDir === undefined ? defaultClientDir() : options.clientDir,
-    watch: { boardPath: config.boardPath, journalsDir: config.journalsDir },
+    watch: {
+      boardPath: config.boardPath,
+      journalsDir: config.journalsDir,
+      profilesDir: path.join(profilesRootOf(config), 'lore', 'profiles'),
+      tasksDir: tasksDirOf(config),
+    },
   });
 
   // An explicit port is exact (0 = any). Otherwise the configured port, else
@@ -164,8 +231,7 @@ const MAX_TASKS = 4;
  * boundaries). Nothing when nothing is hired.
  */
 function staffLines(config: HudConfig, cli: string): string[] {
-  const root = existsSync(path.join(config.repoRoot, 'lore', 'profiles')) ? config.repoRoot : config.mainRoot;
-  const status = lockStatus(root);
+  const status = lockStatus(profilesRootOf(config));
   const lock = status.file.lock;
   const out: string[] = [];
   if (lock?.roles.length) {

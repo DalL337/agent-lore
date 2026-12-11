@@ -4,8 +4,9 @@ import type { ColumnRole } from '../shared/types.ts';
 import { loadBoard, loadJournals, loadMeta, loadRepo, setAreaFilter, setPolicyFilter } from './actions.ts';
 import { renderBoard, renderFilterPill } from './board.ts';
 import { ago, h, mount, realDate } from './dom.ts';
-import { closeDrawer, openCardEditor, openPanel, openPanelName, renderDrawer, togglePanel, type Panel } from './drawer.ts';
+import { closeDrawer, openCardEditor, openPanel, openPanelName, PANELS, refreshCardTasks, renderDrawer, togglePanel, type Panel } from './drawer.ts';
 import { renderInbox } from './inbox.ts';
+import { loadOwner, loadStaff, pairFromUrl, staffAttention } from './staff.ts';
 import { setRenderer, state, type JournalFilter } from './state.ts';
 
 const REPO_POLL_MS = 120_000;
@@ -98,7 +99,7 @@ function badge(value: number, led?: string, title?: string) {
     : null;
 }
 
-/** Board · Journals · GitHub: the last two open their drawer, with live counts as a hint of what's inside. */
+/** Board · Journals · GitHub · Staff: the last three open their drawer, with live counts as a hint of what's inside. */
 function renderNav() {
   const open = openPanelName();
   const journalsOpen = state.journals.filter((j) => j.status === 'open').length;
@@ -136,6 +137,7 @@ function renderNav() {
     ),
     link('journals', 'Journals', badge(journalsOpen, 'pulse', `${journalsOpen} open`), badge(stale, 'amber', `${stale} stale`)),
     link('github', 'GitHub', badge(prs, undefined, `${prs} open PRs`)),
+    link('staff', 'Staff', badge(staffAttention(), 'pulse', 'waiting for you: units to approve, or a staff to activate')),
   );
 }
 
@@ -221,8 +223,14 @@ void loadMeta();
 void loadBoard();
 void loadJournals();
 void loadRepo();
-const panel = params.get('panel');
-if (panel === 'journals' || panel === 'github') openPanel(panel);
+void loadStaff();
+const panel = params.get('panel') as Panel | null;
+// A tab the owner HUD opened pairs first, then shows the staff.
+void pairFromUrl().then((paired) => {
+  if (paired) openPanel('staff');
+  else void loadOwner();
+});
+if (panel && PANELS.includes(panel)) openPanel(panel);
 
 // Live: the server pushes when the board file or a journal changes on disk.
 const events = new EventSource('/api/events');
@@ -231,7 +239,14 @@ events.addEventListener('board', () => {
   void loadJournals();
 });
 events.addEventListener('journals', () => void loadJournals());
+events.addEventListener('staff', () => {
+  void loadStaff();
+  void loadOwner();
+});
+events.addEventListener('tasks', () => refreshCardTasks());
 setInterval(() => void loadRepo(), REPO_POLL_MS);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void loadRepo();
+  if (document.visibilityState !== 'visible') return;
+  void loadRepo();
+  void loadOwner();
 });

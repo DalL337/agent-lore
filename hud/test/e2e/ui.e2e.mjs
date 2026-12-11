@@ -198,6 +198,7 @@ try {
   const stale = await js(`({ tab: document.querySelector('.drawer .filter[aria-selected=true]').textContent, rows: document.querySelectorAll('.drawer .jrow').length, url: location.search })`);
   check('The stale count opens Journals on Stale', stale.tab.startsWith('Stale') && stale.rows === 1 && stale.url.includes('jf=stale'), JSON.stringify(stale));
 
+
   // Policy lens from a journal chip, inside the drawer.
   await js(`[...document.querySelectorAll('.drawer .filter')].find((b) => b.textContent.startsWith('All')).click()`);
   await js(`document.querySelector('.drawer .jrow .chip-policy').click()`);
@@ -287,6 +288,18 @@ try {
   await until(`!document.querySelector('.col-body[data-column=backlog].is-stacked')`, 'backlog dealt out').catch(() => {});
   const after = await js(stackState);
   check('Stacked columns: intake and done by default; a toggle sticks', before.backlog && !before.next && before.done && !after.backlog && after.done, JSON.stringify({ before, after }));
+
+  // Staff: this HUD started in the background, so it shows the hires and acts for no one.
+  await js(`document.querySelector('.nav-link[data-panel=staff]').click()`);
+  await until(`!!document.querySelector('.drawer.open .staff-sec')`, 'staff drawer');
+  const staff = await js(`({ text: document.querySelector('.drawer-body').textContent, owner: [...document.querySelectorAll('.drawer .cmd')].map((c) => c.textContent), forms: document.querySelectorAll('.drawer .confirm').length })`);
+  check('Staff, from a background HUD: what is hired, and `lore hud --owner` to act', /Nothing is hired/.test(staff.text) && staff.owner.includes('lore hud --owner') && staff.forms === 0, JSON.stringify(staff.owner));
+
+  // A pairing link is taken out of the address at once, and a refused one says why.
+  await send('Page.navigate', { url: `${hud.url}/?pair=not-a-pass` });
+  await until(`!!document.querySelector('.drawer.open .banner-error')`, 'pairing refused');
+  const pairing = await js(`({ url: location.search, says: document.querySelector('.drawer .banner-error').textContent })`);
+  check('A pairing link leaves the address; a background HUD refuses it', !pairing.url.includes('pair=') && /lore hud --owner/.test(pairing.says), JSON.stringify(pairing));
 } catch (err) {
   check('run', false, err.message);
 } finally {
