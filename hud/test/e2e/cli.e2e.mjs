@@ -359,6 +359,31 @@ try {
       /^The owner approves at a terminal, or in the owner HUD \(`lore hud --owner`\)\.$/m.test(waiting.out),
     waiting.code === 0 ? '' : waiting.out,
   );
+  // An agent asks instead (docs/plans/chat-and-probe.md, part 2): a request in the owner HUD, deciding nothing.
+  const asked = launcher('profile', 'approve', '--ask', '--by', 'e2e-agent', '--note', 'The owner said yes in chat.');
+  const askedAgain = launcher('profile', 'approve', 'web', '--ask', '--by', 'e2e-agent');
+  const waitedOut = spawnSync(process.execPath, [path.join(wired, '.lore', 'lore.mjs'), 'profile', 'approve', 'web', '--ask', '--wait', '--by', 'e2e-agent'], {
+    cwd: wired,
+    encoding: 'utf8',
+    timeout: 30_000,
+    env: { ...process.env, CI: '', LORE_WAIT_MS: '1500' },
+  });
+  const ledgerLines = existsSync(ledger) ? (await readFile(ledger, 'utf8')).trim().split('\n').length : 0;
+  check(
+    'lore profile approve --ask: a request for each unit ready for the owner, once; --wait gives up when the time is up (exit 1); the ledger records nothing; git status stays empty',
+    asked.code === 0 &&
+      /^Asked the owner to approve web@1\.0\.0 at sha256:[0-9a-f]{12} \(r-[0-9a-f]{8}\): waiting in the owner HUD\.$/m.test(asked.out) &&
+      /^Asked the owner to approve designer@1\.0\.0 /m.test(asked.out) &&
+      !/qa\/web@1\.0\.0/.test(asked.out) &&
+      /owner HUD/.test(asked.out.split('\n').at(-2) ?? '') &&
+      askedAgain.code === 0 &&
+      /^web@1\.0\.0 is asked for already \(r-[0-9a-f]{8}, by e2e-agent\)/m.test(askedAgain.out) &&
+      waitedOut.status === 1 &&
+      /^Still waiting in the owner HUD: approve web@1\.0\.0/m.test(waitedOut.stdout) &&
+      ledgerLines === 1 &&
+      clean(),
+    [asked.out, askedAgain.out, waitedOut.stdout + waitedOut.stderr].join('\n---\n'),
+  );
   const early = launcher('profile', 'activate');
   check("lore profile activate before approval: exit 1, naming what isn't approved", early.code === 1 && /✗ web@1\.0\.0 isn't approved at sha256:/.test(early.out), early.code === 1 ? '' : early.out);
   const held = launcher('profile', 'suspend', 'designer', '--by', 'codex', '--reason', 'Cites a policy that was removed.');

@@ -235,7 +235,8 @@ by its digest, and every act is recorded in a ledger that shows edits.
   the README, the manifests and their dependencies, the folders, docs and
   CI, and the repository's own rules. It needs no install and writes
   nothing. The agent proposes what kind of repository it is and the
-  professionals it could hire; you choose.
+  professionals it could hire; you choose in the HUD's Staff panel, or
+  tell the agent.
 - **Approve and activate: yours alone.** You approve each unit at its
   digest, then activate the staff, which writes `lore/profiles/lock.json`.
   Agents can't do either: LORE asks you to type a confirmation at a real
@@ -244,6 +245,11 @@ by its digest, and every act is recorded in a ledger that shows edits.
   [owner HUD](#the-owner-hud). A unit written or adapted in your
   repository needs an independent review first, by another agent session
   or harness, or by you.
+- **Requests** *(0.5.0)*. An agent working with you in chat brings the
+  decision to you: `lore profile approve --ask` and `lore profile activate
+  --ask` decide nothing, and put a request at the top of the owner HUD's
+  Staff panel. You open it, decide there with the same checks, or
+  decline it with a note.
 - **Work under it.** Before working in a role's scope, an agent runs
   `lore task open`, which lists the requirements that apply. `lore task
   close` refuses while a must is open, and the HUD won't move a linked

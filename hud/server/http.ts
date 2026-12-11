@@ -30,6 +30,8 @@ export interface StaffApi {
   /** `approved`: this call recorded a new approval. */
   approve(ref: string, digest: string, typed: string): Promise<{ ok: boolean; lines: string[]; approved: boolean }>;
   activate(key: string, answers: Record<string, string>): Promise<{ ok: boolean; lines: string[] }>;
+  /** The owner declines an agent's request, or dismisses a stale one (docs/plans/chat-and-probe.md, part 2). */
+  decline(id: string, note: string | undefined): { ok: boolean; lines: string[] };
   /** The owner's choice for one proposed professional. Not an owner-gated act: nothing becomes active (Q2). */
   choose(id: string, choice: string): { ok: boolean; lines: string[] };
 }
@@ -45,7 +47,7 @@ export interface HudContext {
   /** The owner HUD's desk; null for a HUD started anywhere but the owner's terminal. */
   owner: OwnerDesk | null;
   /** Directories to watch: board file's folder, journals folder, lore/profiles/, the task records and the staff proposals. */
-  watch: { boardPath: string; journalsDir: string; profilesDir?: string; tasksDir?: string; probeDir?: string };
+  watch: { boardPath: string; journalsDir: string; profilesDir?: string; tasksDir?: string; probeDir?: string; requestsDir?: string };
 }
 
 const NOT_OWNER_HUD =
@@ -190,6 +192,8 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
   const stopTasks = ctx.watch.tasksDir ? watchDir(ctx.watch.tasksDir, (f) => f.endsWith('.json'), () => push('tasks')) : () => {};
   // A proposal is part of the Staff panel: an agent recording one, or a choice, refreshes it.
   const stopProbe = ctx.watch.probeDir ? watchDir(ctx.watch.probeDir, (f) => f.endsWith('.json'), () => push('staff')) : () => {};
+  // So are the agents' requests: a new one shows in the owner HUD at once.
+  const stopRequests = ctx.watch.requestsDir ? watchDir(ctx.watch.requestsDir, (f) => /^r-[0-9a-f]{8}\.json$/.test(f), () => push('staff')) : () => {};
 
   /** An owner act: only the owner HUD, and only from the tab it paired. */
   const ownerOnly = (req: IncomingMessage) => {
@@ -294,6 +298,13 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
         if (outcome.ok) desk.acted('activated the staff in the HUD');
         return send(res, 200, outcome);
       }
+      case 'POST /staff/decline': {
+        const desk = ownerOnly(req);
+        const b = await readJson(req);
+        const outcome = ctx.staff.decline(String(b.id ?? ''), b.note === undefined || b.note === null ? undefined : String(b.note));
+        if (outcome.ok) desk.acted(outcome.lines[0].replace(/^Declined: /, 'declined '));
+        return send(res, 200, outcome);
+      }
       case 'POST /probe/choose': {
         const b = await readJson(req);
         const outcome = ctx.staff.choose(String(b.id ?? ''), String(b.choice ?? ''));
@@ -330,6 +341,7 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
         stopProfiles();
         stopTasks();
         stopProbe();
+        stopRequests();
         clearInterval(heartbeat);
         for (const res of clients) res.end();
         clients.clear();

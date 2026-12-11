@@ -12,6 +12,7 @@
 //   lore profile    new <id> [--extends <id>] [--profile] [--from <id@version> --version <x.y.z>] [--title <text>] --by <agent-id>
 //   lore profile    review <id> --by <agent-id> --verdict pass|changes [--note <text>]
 //   lore profile    approve [<id>…]|activate|remove <profile>|upgrade <profile> [--to <version>]|rollback [<digest>]
+//   lore profile    approve [<id>…] --ask --by <agent-id> [--note <why>] [--wait]|activate --ask --by <agent-id> [--note <why>] [--wait]
 //   lore profile    suspend <id> --by <agent-id> --reason <text>|unsuspend <id>
 //   lore task       open [<id>] --paths <globs> [--kind <k>] [--add <roles>] [--card <id>] --by <agent-id>|show [<id>]
 //   lore task       status <id> <item> <status> --by <agent-id> [--evidence <where>] [--reason <text>]|check <id> --by <agent-id>
@@ -876,6 +877,11 @@ async function profile() {
     if (!ok) process.exit(1);
     return;
   }
+  if ((action === 'approve' || action === 'activate') && flag('--ask')) {
+    await ask(server, set, action, names);
+    return;
+  }
+  if (flag('--wait')) fail('--wait goes with --ask: `lore profile approve <id> --ask --wait --by <your id>`');
   if (ACTS.includes(action)) {
     const one = () => {
       if (names.length !== 1) fail(`usage: lore profile ${action} <id>[@<version>]`);
@@ -904,6 +910,38 @@ async function profile() {
   const { lines, failed } = server.validateHere(set, names.length ? [...new Set(names.map(find))] : undefined);
   for (const line of lines) console.log(line);
   if (failed) process.exit(1);
+}
+
+/**
+ * `lore profile approve [<id>…] --ask` and `lore profile activate --ask`: an
+ * agent brings the decision to the owner HUD as a request; it decides
+ * nothing itself (docs/plans/chat-and-probe.md, part 2). `--wait` waits
+ * for the owner's answer, ten minutes at most.
+ */
+async function ask(server, set, action, names) {
+  const config = configOf(server);
+  if (action === 'activate' && names.length) fail('usage: lore profile activate --ask --by <your id> [--note <why>] [--wait]');
+  const asked = action === 'approve' ? server.askApprove(config.dataDir, set, names, option('--by'), option('--note')) : server.askActivate(config.dataDir, set, option('--by'), option('--note'));
+  for (const line of asked.lines) console.log(line);
+  if (!asked.ok) process.exit(1);
+  if (!asked.ids.length) return;
+  // Where the owner answers: the owner HUD, if one is open, else how to open it.
+  const { live } = await server.findHud({ repo: target().repo, data: target().data }).catch(() => ({ live: null }));
+  const meta = live ? await server.getJson(`${live.url}/api/meta`).catch(() => null) : null;
+  console.log(
+    meta?.owner
+      ? 'The owner HUD is open: the request is at the top of its Staff panel. Tell the owner it is waiting there.'
+      : 'No owner HUD is open. Tell the owner: run `lore hud --owner` in your own terminal; the request is at the top of the Staff panel.',
+  );
+  if (!flag('--wait')) return;
+  const ms = Number(process.env.LORE_WAIT_MS) || server.WAIT_MS;
+  console.log(`Waiting for the owner's answer (${Math.round(ms / 60000) || '<1'} min at most)…`);
+  const load = () => server.loadRepoUnits({ repo: target().repo, catalogDir, suiteDir });
+  const answered = await server.waitForRequests(config.dataDir, asked.ids, load, ms);
+  for (const r of answered) console.log(server.answerOf(r));
+  const done = answered.every((r) => r.state === 'approved' || r.state === 'activated');
+  if (done && action === 'activate') regenerate(server, set.root);
+  if (!done) process.exit(1);
 }
 
 const TASK_ACTIONS = ['open', 'show', 'status', 'check', 'review', 'rescope', 'conflict', 'close', 'migrate'];
@@ -1168,6 +1206,8 @@ const USAGE = `lore ${version}
                   · upgrade <profile> [--to <version>]: the requirement diff (the owner switches project.json at a terminal)
                   · the owner, at a terminal: approve [<id>…] · activate · remove <profile> · rollback [<digest>] · unsuspend <id>
                     (approve and activate also in the owner HUD: lore hud --owner)
+                  · an agent asks for them: approve [<id>…] --ask --by <agent-id> · activate --ask --by <agent-id>
+                    (a request in the owner HUD; [--note <why>]; --wait waits for the answer, 10 min at most)
   lore task       the hired staff applied to one piece of work (records in .lore/tasks/, private)
                   · open [<id>] --paths <globs> [--kind <k>] [--add <roles>] [--card <card-id>] --by <agent-id>: what applies, and the claim suffix
                   · show [<id>]: every task, or one with each item's text and status

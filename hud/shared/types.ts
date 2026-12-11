@@ -247,6 +247,31 @@ export interface StaffView {
   error?: string;
   /** The latest staff proposal from the probe (.lore/probe/), if any. */
   proposal?: Proposal | null;
+  /** Requests agents brought to the owner HUD (.lore/requests/): open ones, and stale ones to dismiss. */
+  requests?: OwnerRequest[];
+}
+
+/** An agent's request for an owner act, answered in the owner HUD (hud/server/profiles/requests.ts). */
+export interface OwnerRequest {
+  schema: 1;
+  /** `r-` and 8 hex digits. */
+  id: string;
+  kind: 'approve' | 'activate';
+  /** For approve: the unit and the digest asked for. */
+  ref?: string;
+  digest?: string;
+  /** For activate: the plan's key when it was asked. */
+  key?: string;
+  /** The agent that asked, and when. */
+  by: string;
+  at: string;
+  /** Why the agent asks, in its words. */
+  note?: string;
+  state: 'open' | 'approved' | 'activated' | 'declined' | 'stale';
+  /** When it closed, and how: where the owner acted, their note on declining, or why it went stale. */
+  closed?: { at: string; note?: string };
+  /** The session brief has reported its answer. */
+  reported?: boolean;
 }
 
 export type ProposalChoice = 'hire' | 'rules' | 'later';
