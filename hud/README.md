@@ -117,6 +117,7 @@ JSON over loopback; POST bodies must be `application/json`.
 | `GET /api/board` | the board |
 | `POST /api/board/card` `{ card }` | create, or merge-update by `id` (`null` clears a field) |
 | `POST /api/board/move` `{ id, column, index }` | move a card |
+| `POST /api/board/area` `{ key, description }` | add an area or change its description; `description: null` takes away one no card names |
 | `POST /api/board/delete` `{ id }` | delete a card |
 | `POST /api/board/journal` `{ file, state: "closed" \| null }` | close or reopen a journal |
 | `POST /api/board/inbox` `{ key, dismissed }` | dismiss or restore an Inbox item (`*` restores all) |

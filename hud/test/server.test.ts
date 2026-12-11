@@ -91,6 +91,17 @@ test('card create, move, update, delete', async () => {
   assert.ok(!board.cards.some((c) => c.id === card.id));
 });
 
+test('areas through the API: added for the open page; a wrong key is a 400, and one cards name stays (409)', async () => {
+  const board = (await call('POST', '/api/board/area', { body: { key: 'onboarding', description: 'First-run setup and docs' } })).json() as Board;
+  assert.equal(board.areas?.onboarding, 'First-run setup and docs');
+  assert.equal((await call('POST', '/api/board/area', { body: { key: 'Not A Key', description: 'x' } })).status, 400);
+  assert.equal((await call('POST', '/api/board/area', { body: { key: 'onboarding' } })).status, 400, 'a description is needed, or null to take it away');
+  assert.equal((await call('POST', '/api/board/area', { body: { key: 'onboarding', description: null } })).status, 200);
+  const named = board.cards.find((c) => c.area?.length)?.area?.[0];
+  assert.ok(named, 'the demo board has cards in areas');
+  assert.equal((await call('POST', '/api/board/area', { body: { key: named, description: null } })).status, 409, named);
+});
+
 test('errors: 404 route and card, 400 bad body, 415 non-JSON POST', async () => {
   assert.equal((await call('GET', '/api/nope')).status, 404);
   assert.equal((await call('POST', '/api/board/delete', { body: { id: 'missing' } })).status, 404);

@@ -40,7 +40,9 @@ When work moves, update the board in the same session:
 
 With the HUD running, use its API so the open page updates at once:
 `POST /api/board/card` with `{ "card": { … } }` creates or updates,
-`POST /api/board/move` with `{ "id", "column", "index" }` moves. Without
+`POST /api/board/move` with `{ "id", "column", "index" }` moves, and
+`POST /api/board/area` with `{ "key", "description" }` adds or describes an
+area (`"description": null` takes away one no card names). Without
 it, edit the file and keep it valid JSON; the HUD never overwrites a file
 it cannot parse. A session that cannot write the board (a read-only
 review, a worktree without `.lore/`) reports the implied changes instead.
