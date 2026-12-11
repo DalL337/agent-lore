@@ -1,8 +1,9 @@
 # Plan: LORE from chat, and the probe
 
 *Written 2026-12-10 from the owner's direction and the discussion that
-followed slice 7 of [profile-system.md](profile-system.md). Status: a
-**draft** for the owner's review; nothing here is built. Ships as 0.5.0.*
+followed slice 7 of [profile-system.md](profile-system.md). Status
+(2026-12-10): **approved**, with Q1–Q7 as recommended; nothing is built
+yet. Ships as 0.5.0.*
 
 ## Goal
 
@@ -24,7 +25,8 @@ looks like a desktop IDE; here are the professionals it could hire".
 | R2 | **A probe** answers "what kind of repository is this, and which professionals does it need". It works without a previous LORE install, from the README and the repository's other fingerprints, not from journals. |
 | R3 | **The probe offers every discipline and rules none out.** Where the repository's own rules already govern one, the probe says so beside it. The owner chooses: keep to their rules, or hire the professional to add its discipline while building. |
 | R4 | **Professionals describe roles.** LORE defines roles and their requirements. Claude decides which agents to start in parallel; LORE generates no agent files. |
-| R5 | **0.4.0 names the owner HUD** wherever LORE says the owner approves or activates, so an agent relaying it points a chat user at the HUD as well as the terminal (PR #25). |
+| R5 | **0.4.0 names the owner HUD** wherever LORE says the owner approves or activates, so an agent relaying it points a chat user at the HUD as well as the terminal (PR #25, shipped in 0.4.0). |
+| R6 | **The plan is approved, with Q1–Q7 as recommended** (see *Decisions*). |
 
 ## What we learned on 2026-12-10
 
@@ -204,9 +206,11 @@ From the 2026-12-09 list:
   documented way to tell the owner's own message from an agent's, the
   test above is worth running again.
 
-## Decisions for the owner
+## Decisions
 
-| # | Question | Recommendation |
+*Ruled by the owner on 2026-12-10: each as recommended.*
+
+| # | Question | Ruling |
 |---|---|---|
 | Q1 | May the probe recommend staff, beside the signals profiles declare? | Yes, labelled as the agent's reading of the probe (evidence, not facts). The owner decides every hire. |
 | Q2 | Where are the owner's probe choices made? | In chat (the agent records them) or in the Staff panel. They aren't gated, since nothing becomes active. |
