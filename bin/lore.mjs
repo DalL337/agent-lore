@@ -20,6 +20,7 @@
 //   lore task       conflict <id> <a> <b> --note <text> --by <agent-id>|conflict <id> --settle <n> --note <text> --by owner
 //   lore task       close <id> --by <agent-id>|migrate <id> --by <agent-id>
 //   lore probe      [--repo <path>] [--json]   (no install needed; writes nothing)
+//   lore probe      propose --by <agent-id> [--file <json>]|show [--json]|choose <id> hire|rules|later --by <agent-id>|apply --by <agent-id>
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
 //   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground | --owner]
 //   lore hud status [--repo <path>] [--data <dir>]
@@ -91,7 +92,7 @@ function cliFor(server, repo) {
 const VALUED = new Set([
   '--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to', '--profiles',
   '--paths', '--kind', '--add', '--drop', '--card', '--evidence', '--as', '--settle',
-  '--extends', '--version', '--from', '--title',
+  '--extends', '--version', '--from', '--title', '--file',
 ]);
 const positionals = args.filter((a, i) => !a.startsWith('--') && !VALUED.has(args[i - 1]));
 const flag = (name) => args.includes(name);
@@ -615,7 +616,13 @@ async function handOff(server, main, here) {
   const agent = settingsOf(main).agent;
   if (!server.isAgentId(agent) || !boardEmpty(main)) return;
   const name = server.AGENT_NAMES[agent];
-  const prompt = server.handoffPrompt(agent, here === main ? 'node .lore/lore.mjs' : `node ${slashed(main)}/.lore/lore.mjs`, server.barebonesHires(main));
+  let probe = false;
+  try {
+    probe = server.staffless(server.loadRepoUnits({ repo: main, catalogDir, suiteDir }));
+  } catch {
+    // lore/profiles/ doesn't read: `lore check` says why, and the hand-off goes on without the probe.
+  }
+  const prompt = server.handoffPrompt(agent, here === main ? 'node .lore/lore.mjs' : `node ${slashed(main)}/.lore/lore.mjs`, server.barebonesHires(main), probe);
   const launch = server.agentLaunch(agent, prompt);
   if ('file' in launch && process.stdin.isTTY && process.stdout.isTTY) {
     if (flag('--yes') || (await confirm(`? Open ${name} now to fill the board with you? (Y/n) `))) {
@@ -757,19 +764,81 @@ const ACTS = ['new', 'review', 'approve', 'activate', 'remove', 'upgrade', 'roll
  */
 async function probe() {
   const server = await loadServer();
-  if (positionals.length) fail(`unknown probe command "${positionals[0]}": \`lore probe\` takes no command yet (--repo, --json)`);
-  let bundle;
-  try {
-    bundle = server.probeRepo(target().repo, { catalogDir, suiteDir });
-  } catch (err) {
-    fail(err.message);
-  }
-  if (flag('--json')) {
-    console.log(JSON.stringify(bundle, null, 2));
+  const [action, ...rest] = positionals;
+  if (action === undefined) {
+    let bundle;
+    try {
+      bundle = server.probeRepo(target().repo, { catalogDir, suiteDir });
+    } catch (err) {
+      fail(err.message);
+    }
+    if (flag('--json')) {
+      console.log(JSON.stringify(bundle, null, 2));
+      return;
+    }
+    console.log(`LORE ${version} · probe · ${bundle.repo}`);
+    for (const line of server.describeProbe(bundle)) console.log(line);
     return;
   }
-  console.log(`LORE ${version} · probe · ${bundle.repo}`);
-  for (const line of server.describeProbe(bundle)) console.log(line);
+  const PROBE_ACTIONS = ['propose', 'show', 'choose', 'apply'];
+  if (!PROBE_ACTIONS.includes(action)) fail(`unknown probe command "${action}": use ${PROBE_ACTIONS.join(', ')}, or \`lore probe\` alone to read the repository`);
+  const config = configOf(server);
+  // Reading needs no install (Q7); a proposal, a choice and cards are LORE's records, so they do.
+  if (!existsSync(path.join(config.mainRoot, 'lore')) || !existsSync(config.dataDir)) {
+    fail(`LORE isn't installed in ${config.repoName}: \`lore probe\` reads it without an install, but recording a proposal needs one (\`lore init\`).`);
+  }
+  const by = option('--by');
+  if (action === 'show') {
+    const latest = server.latestProposal(config.dataDir);
+    if (flag('--json')) {
+      console.log(JSON.stringify(latest?.proposal ?? null, null, 2));
+      return;
+    }
+    console.log(`LORE ${version} · probe show · ${config.repoName}`);
+    if (!latest) {
+      console.log('No proposal yet: an agent reads `lore probe` and records one (lore/policies/profiles.md §2).');
+      return;
+    }
+    for (const line of server.describeProposal(latest.proposal)) console.log(line);
+    const left = server.unchosen(latest.proposal);
+    if (left) console.log(`\n${left} still to choose: the owner chooses in the HUD's Staff panel, or tells an agent, which records it.`);
+    return;
+  }
+  console.log(`LORE ${version} · probe ${action} · ${config.repoName}`);
+  let outcome;
+  if (action === 'propose') {
+    if (rest.length) fail('usage: lore probe propose --by <your agent id> [--file <proposal.json>]   (the proposal is JSON on stdin without --file)');
+    const file = option('--file');
+    if (!file && process.stdin.isTTY) fail('the proposal is JSON: give it on stdin, or with --file <path> (lore/policies/profiles.md §2).');
+    let text;
+    try {
+      text = file ? readFileSync(path.resolve(file), 'utf8') : readFileSync(0, 'utf8');
+    } catch (err) {
+      fail(`couldn't read the proposal: ${err.message}`);
+    }
+    let raw;
+    try {
+      raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+    } catch (err) {
+      fail(`the proposal isn't JSON: ${err.message}`);
+    }
+    let units;
+    try {
+      units = server.loadRepoUnits({ repo: target().repo, catalogDir, suiteDir });
+    } catch {
+      units = undefined;
+    }
+    outcome = server.recordProposal(config.dataDir, config.mainRoot, raw, by, new Date(), units);
+  } else if (action === 'choose') {
+    const [id, choice] = rest;
+    if (!id || !choice || rest.length > 2) fail('usage: lore probe choose <id> hire|rules|later --by <your agent id>');
+    outcome = server.chooseProfessional(config.dataDir, id, choice, by);
+  } else {
+    if (rest.length) fail('usage: lore probe apply --by <your agent id>');
+    outcome = await server.applyProbe(config, by);
+  }
+  for (const line of outcome.lines) console.log(line);
+  if (!outcome.ok) process.exit(1);
 }
 
 async function profile() {
@@ -1008,6 +1077,25 @@ async function update() {
     console.log(`lore/ is yours, so update leaves it: ${drift.differ.length} file(s) differ from LORE ${version}'s suite${missing}. Compare with ${slashed(suiteDir)}.`);
   }
   console.log(changed ? (flag('--dry-run') ? 'Run it again without --dry-run to make these changes.' : 'Updated.') : 'Everything LORE generates is current.');
+  const offer = probeOffer(server, planned.main);
+  if (offer) console.log(offer);
+}
+
+/**
+ * What `lore update` says when nothing is hired: the proposal waiting for the
+ * owner, or the probe an agent can run (docs/plans/chat-and-probe.md, part 1).
+ */
+function probeOffer(server, main) {
+  try {
+    if (!server.staffless(server.loadRepoUnits({ repo: main, catalogDir, suiteDir }))) return null;
+    const latest = server.latestProposal(server.resolveConfig(main).dataDir);
+    const left = latest ? server.unchosen(latest.proposal) : 0;
+    if (latest && left) return `Proposed staff: ${left} still to choose, in the HUD's Staff panel (\`lore hud\`), or tell an agent your choice.`;
+    if (latest) return null;
+    return 'Nothing is hired here. An agent can probe this repository and propose the professionals its work could use: ask it to run `lore probe` (lore/policies/profiles.md §2).';
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1092,6 +1180,9 @@ const USAGE = `lore ${version}
                   · the owner, at a terminal: rescope <id> [--drop <roles>] --by owner · conflict <id> --settle <n> --note <decision> --by owner
   lore probe      a repository's fingerprints, for an agent to propose what kind it is and the professionals it could hire
                   (README, manifests and their dependencies, folders, docs, CI, its own rules; no install needed; writes nothing; --json)
+                  · propose --by <agent-id> [--file <json>]: record what you make of it (JSON on stdin without --file; lore/policies/profiles.md §2)
+                  · show [--json]: the proposal and the owner's choices · choose <id> hire|rules|later --by <agent-id>: record the owner's choice
+                  · apply --by <agent-id>: the hires become cards on the board (research starts when the owner asks)
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
   lore hud --owner  the owner, in your own terminal: run the HUD here, with a browser tab that can approve and activate profiles

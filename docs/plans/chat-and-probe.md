@@ -301,3 +301,47 @@ One PR per slice, tested as the profile slices were. The release is 0.5.0.
 >   outside git. Links aren't followed (skipped where Windows can't make
 >   one).
 
+
+> **Slice 2, proposals and choices (2026-12-11).** `lore probe propose |
+> show | choose | apply` in `hud/server/profiles/proposals.ts`, Proposed
+> staff in the Staff panel, profiles policy §2.1, §2.4 and a new §2.5, and
+> the offers. Beyond the plan, or different from it:
+>
+> - **`apply` makes cards; it doesn't draft the profile.** Drafting is
+>   authoring: the ledger records an agent as its author, so its review
+>   comes from someone else (D2), and a choice clicked in the HUD has no
+>   author. So `apply` adds a card to draft this repository's profile with
+>   the hires, and one card for each professional to specialize or write,
+>   each with its evidence and the command to start it. A catalog
+>   professional hired after that gets a card to add it to the profile.
+>   Applying again adds only what's new, and a card already made stays.
+> - **The proposal is checked.** Every evidence path must exist inside
+>   the repository (not `..`, `.git/` or `.lore/`); each `catalog` or
+>   `base` ref must be a professional LORE knows; text is one line with
+>   nothing hidden in it. The errors say what to fix.
+> - **Who records a choice.** An agent signs with its own id; the HUD's
+>   clicks record `hud`. `--by owner` and `--by hud` are refused from the
+>   CLI, so a record never claims the owner made it.
+> - **The Staff panel** shows a proposal still waiting for choices first,
+>   and a settled one below the active staff. Any tab can choose (Q2); the
+>   nav badge counts the professionals still to choose. A proposal or a
+>   choice an agent records refreshes the panel live.
+> - **The offers.** The hand-off's prompt asks the owner whether to probe
+>   when nothing is hired, before the board step. `lore update` says the
+>   same, or that a proposal still waits for choices. The brief names a
+>   proposal waiting for choices, then hires not yet applied.
+> - **Recording needs an install** (Q7). `lore probe` alone still writes
+>   nothing anywhere.
+> - **Dogfood.** In a scratch clone of Litria with LORE installed, an
+>   agent's proposal from the probe (six disciplines, each with evidence
+>   and what CONTRIBUTING.md, SECURITY.md and the guard scripts cover)
+>   recorded cleanly. It was chosen through the HUD's API and the CLI,
+>   with the live refresh checked; `apply` made five cards, and the
+>   canvas designer's card command drafted `designer/canvas-ux@1.0.0`,
+>   which validates. That run's card titles named the whole kind phrase
+>   ("Draft the A cross-platform desktop IDE … profile"); they now say
+>   "this repository's profile", and the agent picks the profile's id.
+> - **Tests:** `hud/test/proposals.test.ts` (checking, recording,
+>   choosing, applying, later hires), the HUD route in `owner.test.ts`,
+>   the brief, the hand-off prompt, and a CLI e2e from refusal before an
+>   install through `apply`, with git status still empty.

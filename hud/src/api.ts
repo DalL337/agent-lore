@@ -1,4 +1,4 @@
-import type { Board, CardPatch, HudMeta, JournalSummary, RepoState, StaffUnitDetail, StaffView, TaskView } from '../shared/types.ts';
+import type { Board, CardPatch, HudMeta, JournalSummary, ProposalChoice, RepoState, StaffUnitDetail, StaffView, TaskView } from '../shared/types.ts';
 
 const OWNER_KEY = 'lore-hud:owner-session';
 
@@ -64,4 +64,5 @@ export const api = {
   pair: (pass: string) => call<{ session: string }>('POST', '/owner/pair', { pass }),
   approve: (ref: string, digest: string, typed: string) => call<ActOutcome>('POST', '/staff/approve', { ref, digest, typed }, true),
   activate: (key: string, answers: Record<string, string>) => call<ActOutcome>('POST', '/staff/activate', { key, answers }, true),
+  choose: (id: string, choice: ProposalChoice) => call<ActOutcome>('POST', '/probe/choose', { id, choice }),
 };

@@ -16,6 +16,7 @@ import { after, test } from 'node:test';
 import { createOwnerDesk } from '../server/owner.ts';
 import { startHud, type RunningHud } from '../server/main.ts';
 import { readLedger } from '../server/profiles/ledger.ts';
+import { recordProposal } from '../server/profiles/proposals.ts';
 import { open as openTask } from '../server/profiles/tasks.ts';
 import { loadRepoUnits } from '../server/profiles/units.ts';
 import type { StaffUnitDetail, StaffView, TaskView } from '../shared/types.ts';
@@ -153,6 +154,37 @@ test('a background HUD shows the staff but takes no owner act; the board stays o
 
     const moved = await call('POST', '/api/board/move', { body: { id: 'checkout', column: 'done', index: 0 } });
     assert.equal(moved.status, 200, 'cards move as they always did');
+  } finally {
+    await hud.close();
+  }
+});
+
+test('the Staff panel shows a staff proposal, and any tab records the owner’s choice: nothing becomes active', async () => {
+  const { pkg, repo } = await fixture();
+  const hud = await startHud({ repo, port: 0, clientDir: null, version: 'test', packageDir: pkg });
+  try {
+    const call = client(hud);
+    assert.equal(((await call('GET', '/api/staff')).json() as StaffView).proposal, null);
+    const proposal = {
+      kind: { name: 'A shop', evidence: ['lore/profiles/project.json'] },
+      professionals: [{ id: 'payments', title: 'Payments', from: 'write', why: 'It takes cards.', evidence: ['lore/profiles/'] }],
+    };
+    assert.equal(recordProposal(path.join(repo, '.lore'), repo, proposal, 'claude-a').ok, true);
+    let view = (await call('GET', '/api/staff')).json() as StaffView;
+    assert.equal(view.proposal?.kind.name, 'A shop');
+    assert.deepEqual(view.proposal?.choices, {});
+
+    const wrong = await call('POST', '/api/probe/choose', { body: { id: 'payments', choice: 'maybe' } });
+    assert.equal(wrong.status, 409);
+    assert.match(wrong.json().error, /one of: hire, rules/);
+    assert.equal((await call('POST', '/api/probe/choose', { body: { id: 'payments', choice: 'hire' }, origin: 'http://evil.test' })).status, 403);
+    const chose = await call('POST', '/api/probe/choose', { body: { id: 'payments', choice: 'hire' } });
+    assert.equal(chose.status, 200);
+    assert.deepEqual(chose.json().lines, ['Payments: hire.', 'Every professional has a choice: `lore probe apply --by <you>` turns them into cards on the board.']);
+    view = (await call('GET', '/api/staff')).json() as StaffView;
+    assert.equal(view.proposal?.choices.payments.choice, 'hire');
+    assert.equal(view.proposal?.choices.payments.by, 'hud');
+    assert.equal(ledgerOf(repo).entries.length, 0, 'a choice is not an owner act on the staff');
   } finally {
     await hud.close();
   }

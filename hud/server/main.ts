@@ -18,8 +18,9 @@ import type { OwnerDesk } from './owner.ts';
 import { ownerActs } from './profiles/lifecycle.ts';
 import { lockStatus } from './profiles/lock.ts';
 import { readProject } from './profiles/project.ts';
-import { loadRepoUnits } from './profiles/units.ts';
+import { loadRepoUnits, type RepoUnits } from './profiles/units.ts';
 import { gatherProbe } from './profiles/probe.ts';
+import { applyProposal, chooseInHud, latestProposal, PROBE_DIR, unchosen } from './profiles/proposals.ts';
 import { doneRefusal, openTasks, TASKS_DIR } from './profiles/tasks.ts';
 import { createRepoState } from './repo.ts';
 import { activateInHud, approveInHud, staffView, taskViews, unitDetail } from './staff.ts';
@@ -37,6 +38,7 @@ export { resolve as resolveProfiles } from './profiles/resolve.ts';
 export { activate, approve, awaitingOwner, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
 export { describeStaffing, discover as discoverStaffing, hireChoices, hireHint, pickProfiles } from './profiles/staffing.ts';
 export { describeProbe, gatherProbe, type ProbeBundle } from './profiles/probe.ts';
+export { chooseProfessional, describeProposal, latestProposal, recordProposal, unchosen } from './profiles/proposals.ts';
 
 /**
  * `lore probe`: a repository's fingerprints. It names the catalog profiles
@@ -51,6 +53,22 @@ export function probeRepo(repo: string, options: { catalogDir: string; suiteDir?
   }
   return gatherProbe(repo, { units, suiteDir: options.suiteDir });
 }
+
+/**
+ * Nothing hired here: no profile in project.json and no lock. The hand-off
+ * and `lore update` offer the probe then (docs/plans/chat-and-probe.md, part 1).
+ */
+export function staffless(set: RepoUnits): boolean {
+  const hired = readProject(set.projectDir, set.labels.project, set.reserved).config?.profiles ?? [];
+  return !hired.length && !lockStatus(set.root, set.labels.project).file.lock;
+}
+
+/** `lore probe apply`: the owner's hires become cards on the repository's board. */
+export function applyProbe(config: HudConfig, by: string | undefined) {
+  return applyProposal(config.dataDir, boardStore(config), by);
+}
+
+const boardStore = (config: HudConfig) => createBoardStore(config.boardPath, { doneRefusal: (id) => doneRefusal(tasksDirOf(config), id) });
 export {
   check as checkTask,
   close as closeTask,
@@ -138,7 +156,8 @@ function staffApi(config: HudConfig, packageDir: string | null): StaffApi {
   const catalogDir = packageDir ? path.join(packageDir, 'suite', 'catalog') : path.join(config.dataDir, 'no-catalog');
   const load = () => loadRepoUnits({ repo: config.repoRoot, catalogDir, suiteDir });
   return {
-    view: () => staffView(load()),
+    view: () => ({ ...staffView(load()), proposal: latestProposal(config.dataDir)?.proposal ?? null }),
+    choose: (id, choice) => chooseInHud(config.dataDir, id, choice),
     unit: (ref) => unitDetail(load(), ref),
     tasks: (card) => taskViews(tasksDirOf(config), profilesRootOf(config), card),
     approve: (ref, digest, typed) => approveInHud({ set: load(), suiteDir }, ref, digest, typed),
@@ -162,7 +181,7 @@ function staffApi(config: HudConfig, packageDir: string | null): StaffApi {
 }
 
 function services(config: HudConfig, version: string, owner = false) {
-  const board = createBoardStore(config.boardPath, { doneRefusal: (id) => doneRefusal(tasksDirOf(config), id) });
+  const board = boardStore(config);
   const policyNames = () => listPolicies(config).map((p) => ({ name: p.name, stem: path.basename(p.path, '.md') }));
   const journals = createJournalIndex(config.journalsDir, policyNames);
   const meta = (): HudMeta => ({
@@ -194,6 +213,7 @@ export async function startHud(options: StartOptions): Promise<RunningHud> {
       journalsDir: config.journalsDir,
       profilesDir: path.join(profilesRootOf(config), 'lore', 'profiles'),
       tasksDir: tasksDirOf(config),
+      probeDir: path.join(config.dataDir, PROBE_DIR),
     },
   });
 
@@ -275,6 +295,13 @@ function staffLines(config: HudConfig, cli: string): string[] {
     );
   }
   for (const s of status.suspended) out.push(`⚠ Suspended: ${s.ref}${s.note ? ` (${clip(s.note, 80)})` : ''}: its roles are blocked.`);
+  const proposed = latestProposal(config.dataDir)?.proposal;
+  if (proposed) {
+    const left = unchosen(proposed);
+    const hires = proposed.professionals.filter((x) => proposed.choices[x.id]?.choice === 'hire').length;
+    if (left) out.push(`Proposed staff (${clip(proposed.kind.name, 60)}): ${left} of ${proposed.professionals.length} still to choose. The owner chooses in the HUD's Staff panel, or tells you and you record it (\`${cli} probe show\`).`);
+    else if (hires && !proposed.applied) out.push(`Proposed staff: the owner chose ${hires} to hire. \`${cli} probe apply --by <your id>\` adds their cards to the board.`);
+  }
   const acts = ownerActs(status.ledger, new Date());
   if (acts.length) out.push(`Owner acts in the ledger, last 14 days: ${acts.slice(0, MAX_ACTS).join(' · ')}${acts.length > MAX_ACTS ? ` · +${acts.length - MAX_ACTS}` : ''}`);
   return out;
