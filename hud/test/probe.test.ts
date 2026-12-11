@@ -113,6 +113,31 @@ test("a Godot game: the catalog's game profile is named, with the file that matc
   assert.match(text(describeProbe(b)), /^LORE's catalog: these profiles' signals match here: game@1\.0\.0 \(Game; project\.godot\)$/m);
 });
 
+test('docs: folders named for documents however they are spelled, and folder READMEs first; docker/ is not a docs folder', async () => {
+  const root = await repo({
+    'README.md': '# EoH\n',
+    'designdocs/baseline.md': '# Design baseline\n',
+    'designdocs/combat.md': '# Enemy combat\n',
+    'game/Docs/conventions.md': '# Development conventions\n',
+    'game/README.md': '# Game workspace\n\nCopy Assets/_EoH into the Unity project.\n',
+    'game-design/pillars.md': '# Pillars\n',
+    'docker/notes.md': '# Container notes\n',
+    'src/ui/README.md': '# UI kit\n',
+    'src/ui/deep/README.md': '# Too deep to list\n',
+  });
+  assert.deepEqual(
+    gatherProbe(root).docs.map((d) => `${d.file} — ${d.title}`),
+    [
+      'game/README.md — Game workspace',
+      'src/ui/README.md — UI kit',
+      'designdocs/baseline.md — Design baseline',
+      'designdocs/combat.md — Enemy combat',
+      'game-design/pillars.md — Pillars',
+      'game/Docs/conventions.md — Development conventions',
+    ],
+  );
+});
+
 test('manifests the probe understands, and the dependency names it takes from each', () => {
   const cases: [string, string, string[], string?][] = [
     ['pyproject.toml', '[project]\nname = "tally"\ndescription = "Counts"\ndependencies = [\n  "requests>=2",\n  "rich",\n]\n[project.optional-dependencies]\ndev = ["pytest"]\n', ['requests', 'rich', 'pytest'], 'tally'],
