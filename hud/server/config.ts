@@ -15,7 +15,8 @@
 //
 // `lore init` also keeps the agents it wired there ("agents", "agent" for
 // the default, "memory"), and "autostart": false stops the agents' session
-// hooks starting the HUD.
+// hooks starting the HUD. "mode" is how the owner works (`lore mode`), and
+// "shortcut" the owner HUD's shortcut, or false when they said no.
 //
 // Relative paths there resolve against the main checkout.
 
@@ -41,6 +42,8 @@ export interface HudConfig {
   port: number | null;
   /** Start the HUD from the agents' session hooks (config.json "autostart"; on unless false). */
   autostart: boolean;
+  /** How the owner works with LORE (config.json "mode"): in chat, or running the commands; null until they say. */
+  mode: 'chat' | 'commands' | null;
 }
 
 interface ConfigFile {
@@ -49,6 +52,7 @@ interface ConfigFile {
   policies?: unknown;
   port?: unknown;
   autostart?: unknown;
+  mode?: unknown;
 }
 
 // LORE's installed layout first, then the older copy-into-root layout, then
@@ -141,6 +145,7 @@ export function resolveConfig(repo: string, data?: string): HudConfig {
     policiesDir,
     port,
     autostart: file.autostart !== false,
+    mode: file.mode === 'chat' || file.mode === 'commands' ? file.mode : null,
   };
 }
 

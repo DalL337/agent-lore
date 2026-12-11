@@ -384,3 +384,41 @@ One PR per slice, tested as the profile slices were. The release is 0.5.0.
 >   shell, asks again, and waits out a short limit (`LORE_WAIT_MS`) with
 >   exit 1. A scratch clone of Litria with `game` hired showed five
 >   requests in the Staff panel.
+
+> **Slice 4, how the owner works, and the shortcut (2026-12-11).** `lore
+> mode [chat|commands]` and `lore shortcut [desktop|start|menu|remove]`,
+> in `hud/server/shortcut.ts`, `config.ts` and the CLI; profiles policy §6
+> and an addendum to LORE.md §2.2. Beyond the plan, or different from it:
+>
+> - **The command is `lore mode`.** It is kept in `.lore/config.json` as
+>   `mode`. It isn't owner-gated, as the plan says: the agent records what
+>   the owner tells it.
+> - **The brief always carries the line,** including "isn't recorded:
+>   ask once" when nothing is set. An install from before 0.5.0 never sees
+>   the hand-off, so the brief is where it learns to ask.
+> - **The hand-off asks it first,** before memory and the board, since it
+>   shapes how every later step goes.
+> - **The shortcut runs this machine's Node on `.lore/lore.mjs`,** by
+>   absolute path, in a real terminal:
+>   - Windows: a `.lnk` running `cmd.exe /k`, on the desktop or in the
+>     Start menu, as the owner picks. PowerShell makes it, and asks
+>     Windows where the desktop is, which may be redirected to OneDrive.
+>   - macOS: a `.command` file on the desktop.
+>   - Linux: a `.desktop` file with `Terminal=true`, in the applications
+>     menu or on the desktop.
+> - **Asked once, at a terminal.** `lore init` and `lore update` ask, and
+>   no is the default. The answer is remembered (`"shortcut": false`), so
+>   neither asks again. Neither asks with `--yes`, in CI, or in an agent's
+>   shell. For an owner in chat, `lore shortcut desktop` makes one after
+>   their yes: policy §6 says to make it only then.
+> - **LORE removes only its own shortcut.** `remove` and `lore uninstall`
+>   delete the recorded file, and only if its name is one LORE gives.
+>   `mode` and `shortcut` are LORE's keys in config.json, so uninstall
+>   leaves the repository byte for byte as it was.
+> - **Tests:** `hud/test/shortcut.test.ts` covers the setting and the
+>   brief's three lines, the hand-off question, each platform's file (the
+>   quoting with a quote or a space in the path), the refusals, and
+>   removing only LORE's. On Windows, a real `.lnk` is made and read back.
+>   The CLI e2e covers `mode`, a shortcut made in a scratch folder
+>   (`LORE_SHORTCUT_DIR`), and uninstall removing it. The question at a
+>   terminal isn't covered by a test, since it needs a real TTY.

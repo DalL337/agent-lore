@@ -279,6 +279,17 @@ and ends the old one's session. Every other HUD, including one an agent
 starts, shows the same pages and can't act. The board works the same in
 both.
 
+*(0.5.0)* If you'd rather not type it, `lore init` and `lore update` offer
+a shortcut once, at a terminal: on the desktop or in the Start menu on
+Windows, a `.command` file on macOS, a `.desktop` file on Linux. A
+double-click opens a terminal running the owner HUD. `lore shortcut`
+makes or removes one later, and `lore uninstall` removes it.
+
+If you work with your agent in chat, say so once: `lore mode chat`. The
+session brief then tells the agent to run LORE's commands for you,
+explain what they show, and bring your decisions to the owner HUD as
+requests. `lore mode commands` has it give you each command in full.
+
 ## The philosophy in one paragraph
 
 This suite ships with no incident history, deliberately. Rules are earned:

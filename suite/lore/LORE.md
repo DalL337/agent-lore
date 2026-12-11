@@ -84,6 +84,12 @@ loads tooling + security + git.
 > the agent write its own memory index, loading a policy also opens that
 > policy's area from the index's hub (`lore/policies/memory.md` §0).
 
+> **Addendum (2026-12-11, how the owner works):** The session brief says
+> whether the owner works in chat (you run LORE's commands and explain
+> them) or with commands (you give each one in full). Owner decisions
+> still go to the owner HUD, as requests in chat
+> (`lore/policies/profiles.md` §6).
+
 ## 3. Provenance and Accumulation
 
 This suite ships with **no incident history — deliberately.** The rules
