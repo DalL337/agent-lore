@@ -19,6 +19,7 @@
 //   lore task       rescope <id> [--paths …] [--kind <k>|--no-kind] [--add <roles>] [--drop <roles>] --by <agent-id>|owner
 //   lore task       conflict <id> <a> <b> --note <text> --by <agent-id>|conflict <id> --settle <n> --note <text> --by owner
 //   lore task       close <id> --by <agent-id>|migrate <id> --by <agent-id>
+//   lore probe      [--repo <path>] [--json]   (no install needed; writes nothing)
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
 //   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground | --owner]
 //   lore hud status [--repo <path>] [--data <dir>]
@@ -749,6 +750,28 @@ const ACTS = ['new', 'review', 'approve', 'activate', 'remove', 'upgrade', 'roll
  * unsuspend). The acts that change what's active need the owner at a
  * terminal (hud/server/profiles/lifecycle.ts).
  */
+/**
+ * `lore probe`: the repository's fingerprints, for an agent to read and
+ * propose from (docs/plans/chat-and-probe.md, part 1). It needs no install,
+ * and writes nothing.
+ */
+async function probe() {
+  const server = await loadServer();
+  if (positionals.length) fail(`unknown probe command "${positionals[0]}": \`lore probe\` takes no command yet (--repo, --json)`);
+  let bundle;
+  try {
+    bundle = server.probeRepo(target().repo, { catalogDir, suiteDir });
+  } catch (err) {
+    fail(err.message);
+  }
+  if (flag('--json')) {
+    console.log(JSON.stringify(bundle, null, 2));
+    return;
+  }
+  console.log(`LORE ${version} · probe · ${bundle.repo}`);
+  for (const line of server.describeProbe(bundle)) console.log(line);
+}
+
 async function profile() {
   const server = await loadServer();
   const [action = 'list', ...names] = positionals;
@@ -1067,6 +1090,8 @@ const USAGE = `lore ${version}
                   · conflict <id> <role-or-item> <role-or-item> --note <text> --by <agent-id>: blocks those roles until the owner decides
                   · close <id> --by <agent-id>: refuses while a must is open · migrate <id> --by <agent-id>: move it to the current lock
                   · the owner, at a terminal: rescope <id> [--drop <roles>] --by owner · conflict <id> --settle <n> --note <decision> --by owner
+  lore probe      a repository's fingerprints, for an agent to propose what kind it is and the professionals it could hire
+                  (README, manifests and their dependencies, folders, docs, CI, its own rules; no install needed; writes nothing; --json)
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
   lore hud --owner  the owner, in your own terminal: run the HUD here, with a browser tab that can approve and activate profiles
@@ -1114,6 +1139,8 @@ if (command === 'init' || command === 'sync') {
   await stop();
 } else if (command === 'hud') {
   await (flag('--owner') ? ownerHud() : flag('--foreground') ? foreground() : background());
+} else if (command === 'probe') {
+  await probe();
 } else if (command === 'brief') {
   const { brief } = await loadServer();
   // A brief must never block a session: report and exit 0.

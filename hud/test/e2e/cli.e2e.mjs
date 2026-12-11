@@ -99,6 +99,23 @@ try {
   gitIn('commit', '-q', '-m', 'init');
   const clean = () => gitIn('status', '--porcelain', '--untracked-files=all') === '';
 
+  const probed = run(scratch, 'probe');
+  const probedJson = run(scratch, 'probe', '--json');
+  const unprobed = run(plain, 'probe');
+  check(
+    'lore probe before any install: the fingerprints for an agent, nothing written; outside git it says why (exit 1)',
+    probed.code === 0 &&
+      /^Probe · lore-init-e2e-\S+ · 1 file git lists$/m.test(probed.out) &&
+      /^ {2}AGENTS\.md: Acme$/m.test(probed.out) &&
+      probedJson.code === 0 &&
+      JSON.parse(probedJson.out).rules[0].file === 'AGENTS.md' &&
+      !existsSync(path.join(scratch, '.lore')) &&
+      clean() &&
+      unprobed.code === 1 &&
+      /the probe reads the files git lists, and .* isn't a git repository/.test(unprobed.out),
+    probed.code === 0 ? '' : probed.out,
+  );
+
   const dry = run(scratch, 'init', '--dry-run');
   check('lore init --dry-run lists the changes and writes nothing', dry.code === 0 && /would copy \d+ files/.test(dry.out) && !existsSync(path.join(scratch, 'lore')) && clean());
 

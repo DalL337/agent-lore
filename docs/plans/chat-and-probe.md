@@ -266,3 +266,38 @@ One PR per slice, tested as the profile slices were. The release is 0.5.0.
 - Growing the catalog. That is content work through profiles.md §3, as
   "After 0.4.0" describes, and a probe makes it easier to choose what to
   write first.
+
+## Slice notes
+
+> **Slice 1, the probe's gatherer (2026-12-11).** `lore probe [--repo
+> <path>] [--json]` in `hud/server/profiles/probe.ts`. Beyond the plan:
+>
+> - **LORE's seed as shipped is counted, not listed.** A file in `lore/`
+>   identical to LORE's suite says nothing about the repository, so the
+>   probe gives a count. Adapted and new files are listed with their
+>   headings. On Litria that left out four seed files and kept its own
+>   rulebook and the seed policies it had adapted.
+> - **README noise.** Badge lines and bare HTML lines are left out of the
+>   README's first 3,000 characters. Images keep their alt text, which
+>   often describes the product.
+> - **Outside text is cleaned and quoted.** Control and invisible
+>   characters are removed, so bidirectional overrides can't disguise
+>   anything, and each README line is shown behind `  | `.
+> - **Markers** name well-known files that say what a repository is
+>   (`tauri.conf.json`, `project.godot`, a Dockerfile, an Xcode project,
+>   …), and the catalog's matching profiles are named with the file that
+>   matched.
+> - **From a subfolder** the probe reads the whole checkout.
+> - **The cap.** Lists shorten in four steps (dependencies, docs,
+>   headings, subfolders) before the text is cut at 15,000 characters.
+>   Litria's probe is about 13,000 characters.
+> - **Manifests:** npm, Cargo, pyproject (PEP 621 and Poetry),
+>   requirements files, go.mod, .NET project files, Gemfile, pubspec,
+>   Gradle, Maven and Composer. A manifest LORE can't parse is skipped,
+>   not guessed at.
+> - **Tests:** `hud/test/probe.test.ts`, with fixture repositories (a
+>   Tauri desktop app, a Godot game, an installed repository) and each
+>   manifest kind. The CLI e2e covers a probe before any install and one
+>   outside git. Links aren't followed (skipped where Windows can't make
+>   one).
+
