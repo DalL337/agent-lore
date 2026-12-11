@@ -21,6 +21,7 @@ import { readProject } from './profiles/project.ts';
 import { loadRepoUnits, type RepoUnits } from './profiles/units.ts';
 import { gatherProbe } from './profiles/probe.ts';
 import { applyProposal, chooseInHud, latestProposal, PROBE_DIR, unchosen } from './profiles/proposals.ts';
+import { declineRequest, readRequests, requestLines, REQUESTS_DIR, settleRequests } from './profiles/requests.ts';
 import { doneRefusal, openTasks, TASKS_DIR } from './profiles/tasks.ts';
 import { createRepoState } from './repo.ts';
 import { activateInHud, approveInHud, staffView, taskViews, unitDetail } from './staff.ts';
@@ -39,6 +40,7 @@ export { activate, approve, awaitingOwner, describeStatus, remove as removeProfi
 export { describeStaffing, discover as discoverStaffing, hireChoices, hireHint, pickProfiles } from './profiles/staffing.ts';
 export { describeProbe, gatherProbe, type ProbeBundle } from './profiles/probe.ts';
 export { chooseProfessional, describeProposal, latestProposal, recordProposal, unchosen } from './profiles/proposals.ts';
+export { answerOf, askActivate, askApprove, WAIT_MS, waitForRequests } from './profiles/requests.ts';
 
 /**
  * `lore probe`: a repository's fingerprints. It names the catalog profiles
@@ -143,6 +145,17 @@ function defaultPackageDir(): string | null {
   return null;
 }
 
+/** The repository's units, read with the catalog of the LORE package this server came from; null when that fails. */
+function unitsOf(config: HudConfig) {
+  const pkg = defaultPackageDir();
+  if (!pkg) return null;
+  try {
+    return loadRepoUnits({ repo: config.repoRoot, catalogDir: path.join(pkg, 'suite', 'catalog'), suiteDir: path.join(pkg, 'suite', 'lore') });
+  } catch {
+    return null;
+  }
+}
+
 /** Whose lore/profiles/ this checkout reads: its own when it has one (a shared lore/), else the main checkout's. */
 const profilesRootOf = (config: HudConfig) => (existsSync(path.join(config.repoRoot, 'lore', 'profiles')) ? config.repoRoot : config.mainRoot);
 
@@ -156,7 +169,12 @@ function staffApi(config: HudConfig, packageDir: string | null): StaffApi {
   const catalogDir = packageDir ? path.join(packageDir, 'suite', 'catalog') : path.join(config.dataDir, 'no-catalog');
   const load = () => loadRepoUnits({ repo: config.repoRoot, catalogDir, suiteDir });
   return {
-    view: () => ({ ...staffView(load()), proposal: latestProposal(config.dataDir)?.proposal ?? null }),
+    view() {
+      const set = load();
+      const requests = settleRequests(config.dataDir, set).filter((r) => r.state === 'open' || r.state === 'stale');
+      return { ...staffView(set), proposal: latestProposal(config.dataDir)?.proposal ?? null, requests };
+    },
+    decline: (id, note) => declineRequest(config.dataDir, id, note),
     choose: (id, choice) => chooseInHud(config.dataDir, id, choice),
     unit: (ref) => unitDetail(load(), ref),
     tasks: (card) => taskViews(tasksDirOf(config), profilesRootOf(config), card),
@@ -214,6 +232,7 @@ export async function startHud(options: StartOptions): Promise<RunningHud> {
       profilesDir: path.join(profilesRootOf(config), 'lore', 'profiles'),
       tasksDir: tasksDirOf(config),
       probeDir: path.join(config.dataDir, PROBE_DIR),
+      requestsDir: path.join(config.dataDir, REQUESTS_DIR),
     },
   });
 
@@ -295,6 +314,7 @@ function staffLines(config: HudConfig, cli: string): string[] {
     );
   }
   for (const s of status.suspended) out.push(`⚠ Suspended: ${s.ref}${s.note ? ` (${clip(s.note, 80)})` : ''}: its roles are blocked.`);
+  if (readRequests(config.dataDir).length) out.push(...requestLines(config.dataDir, unitsOf(config), cli));
   const proposed = latestProposal(config.dataDir)?.proposal;
   if (proposed) {
     const left = unchosen(proposed);

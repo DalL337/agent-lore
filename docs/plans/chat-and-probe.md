@@ -345,3 +345,42 @@ One PR per slice, tested as the profile slices were. The release is 0.5.0.
 >   choosing, applying, later hires), the HUD route in `owner.test.ts`,
 >   the brief, the hand-off prompt, and a CLI e2e from refusal before an
 >   install through `apply`, with git status still empty.
+
+> **Slice 3, requests (2026-12-11).** `lore profile approve [<id>…] --ask`
+> and `lore profile activate --ask`, with `--by`, `--note` and `--wait`,
+> in `hud/server/profiles/requests.ts`; the Requests section at the top of
+> the Staff panel; profiles policy §1. Beyond the plan, or different from
+> it:
+>
+> - **The ledger answers a request; the HUD doesn't write the answer.** An
+>   approval of that digest, or an activation after the request, closes
+>   it, whether the owner acted in the HUD or at a terminal. So nothing new
+>   can mark a request done without the act itself, and an agent waiting
+>   with `--wait` sees an approval made at a terminal too.
+> - **What a request names is what the HUD shows.** `--ask` with no id
+>   asks for each unit the Staff panel shows as ready for the owner. A unit
+>   waiting for its review is named, with why, and not asked for.
+>   `activate --ask` asks only once the activation form would show, and
+>   records that form's key. Asking again for the same digest or key
+>   returns the open request instead of adding one.
+> - **Stale is final.** A request whose unit changed, went away or was
+>   suspended, or whose activation plan changed, is stale for good. It
+>   shows dashed with the reason, can't be answered, and is dismissed;
+>   the agent asks again if it's still wanted.
+> - **Declining and dismissing need the paired tab,** as approving does.
+>   The owner HUD's terminal lists each decline. Any HUD shows the list.
+> - **Notifications:** the paired tab offers "Notify me of new requests".
+>   With the browser's permission, a new request notifies while the owner
+>   looks elsewhere.
+> - **Where to answer.** `--ask` says whether an owner HUD is open, or
+>   gives the owner the command that opens one. Refusing an owner act in
+>   an agent's shell now also names `--ask`.
+> - **The brief** lists the open requests, then each answer once ("Answered
+>   since the last brief"). The record keeps that it was reported.
+> - **Tests:** `hud/test/requests.test.ts` (asking, the ledger's answers
+>   at a terminal and in the HUD, stale, decline and dismiss, activation,
+>   the limit of 20, `--wait` both ways, the brief's lines, and the owner
+>   HUD's list, decline and approve). The CLI e2e asks from an agent's
+>   shell, asks again, and waits out a short limit (`LORE_WAIT_MS`) with
+>   exit 1. A scratch clone of Litria with `game` hired showed five
+>   requests in the Staff panel.

@@ -65,4 +65,5 @@ export const api = {
   approve: (ref: string, digest: string, typed: string) => call<ActOutcome>('POST', '/staff/approve', { ref, digest, typed }, true),
   activate: (key: string, answers: Record<string, string>) => call<ActOutcome>('POST', '/staff/activate', { key, answers }, true),
   choose: (id: string, choice: ProposalChoice) => call<ActOutcome>('POST', '/probe/choose', { id, choice }),
+  decline: (id: string, note: string) => call<ActOutcome>('POST', '/staff/decline', { id, note: note || null }, true),
 };

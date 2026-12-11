@@ -9,7 +9,7 @@
 // gives the commands the owner runs at a terminal. Agents can read all of
 // it; none of it acts for them.
 
-import type { DiffLine, Led, Proposal, ProposalChoice, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
+import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
 import { toast } from './actions.ts';
 import { api, ownerSession, setOwnerSession } from './api.ts';
 import { h, localStamp, mount, type Child } from './dom.ts';
@@ -38,14 +38,30 @@ const STATE_LABEL: Record<UnitState, string> = {
 
 // ── Loading and pairing ─────────────────────────────────────────────
 
+/** The open requests the page has seen, so only new ones notify; null before the first load. */
+let seenRequests: Set<string> | null = null;
+
 export async function loadStaff() {
   try {
     state.staff = await api.staff();
     state.staffError = null;
+    notifyRequests(state.staff.requests ?? []);
   } catch (err) {
     state.staffError = message(err);
   }
   rerender();
+}
+
+const askedFor = (r: OwnerRequest) => (r.kind === 'approve' ? `approve ${r.ref}` : 'activate the staff');
+
+/** A browser notification for each new request, in the paired tab, when the owner allowed it and is looking elsewhere. */
+function notifyRequests(list: OwnerRequest[]) {
+  const open = list.filter((r) => r.state === 'open');
+  const fresh = seenRequests ? open.filter((r) => !seenRequests!.has(r.id)) : [];
+  seenRequests = new Set(open.map((r) => r.id));
+  if (!fresh.length || !state.owner.paired || document.visibilityState === 'visible') return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  for (const r of fresh) new Notification(`LORE · ${state.meta?.repo ?? 'owner HUD'}`, { body: `${r.by} asks you to ${askedFor(r)}`, tag: r.id });
 }
 
 export async function loadOwner() {
@@ -82,11 +98,20 @@ export async function pairFromUrl(): Promise<boolean> {
   return true;
 }
 
-/** Units waiting on the owner, a staff ready to activate, and proposed professionals not chosen yet: the nav's count. */
+/**
+ * The nav's count: units waiting on the owner, a staff ready to activate,
+ * proposed professionals not chosen yet, and stale requests to dismiss. An
+ * open request points at a unit or an activation counted already.
+ */
 export function staffAttention(): number {
   const v = state.staff;
   if (!v) return 0;
-  return v.units.filter((u) => u.state === 'ready').length + (v.activation.state === 'ready' ? 1 : 0) + (v.proposal ? unchosen(v.proposal) : 0);
+  return (
+    v.units.filter((u) => u.state === 'ready').length +
+    (v.activation.state === 'ready' ? 1 : 0) +
+    (v.proposal ? unchosen(v.proposal) : 0) +
+    (v.requests ?? []).filter((r) => r.state === 'stale').length
+  );
 }
 
 const unchosen = (p: Proposal) => p.professionals.filter((x) => !p.choices[x.id]).length;
@@ -195,6 +220,7 @@ export function renderStaff(el: HTMLElement) {
     // What's actionable first: activating, when it's the one step left; otherwise the units to approve.
     v
       ? [
+          requests(v),
           problems(v),
           // A proposal still waiting for choices comes before the rest; a settled one stays below, for reference.
           v.proposal && unchosen(v.proposal) ? proposal(v.proposal) : null,
@@ -224,7 +250,14 @@ function problems(v: StaffView): Child {
   ];
 }
 
+/** The activation section, with an id a request's Open button scrolls to. */
 function activation(v: StaffView): HTMLElement {
+  const el = activationSection(v);
+  el.id = 'staff-activation';
+  return el;
+}
+
+function activationSection(v: StaffView): HTMLElement {
   const a = v.activation;
   if (a.state === 'none') {
     return section(
@@ -321,6 +354,84 @@ function activationForm(plan: StaffActivation): HTMLElement {
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, c.question, ' ', h('span', { class: 'muted' }, `Type "${c.word}" to confirm.`)), input),
       ),
       h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command('lore profile activate')),
+    ),
+    result,
+  );
+}
+
+// ── Requests (agents asking for an owner act) ───────────────────────
+
+/** What agents brought to the owner HUD: each opens the page that answers it, and the owner can decline it with a note. */
+function requests(v: StaffView): HTMLElement | null {
+  const list = v.requests ?? [];
+  if (!list.length) return null;
+  const paired = state.owner.paired;
+  const open = list.filter((r) => r.state === 'open').length;
+  const canNotify = paired && 'Notification' in window && Notification.permission === 'default';
+  return section(
+    `Requests${open ? ` (${open})` : ''}`,
+    h(
+      'p',
+      { class: 'muted small' },
+      'Agents asked for these. Each opens the page where you decide, with the same checks as ever; declining tells the agent no, and records nothing.',
+    ),
+    canNotify
+      ? h(
+          'button',
+          { type: 'button', class: 'pill pill-quiet', onclick: () => void Notification.requestPermission().then(() => { rendered = ''; rerender(); }) },
+          'Notify me of new requests',
+        )
+      : null,
+    h('div', { class: 'unit-list' }, list.map((r) => requestRow(r, paired))),
+  );
+}
+
+function requestRow(r: OwnerRequest, paired: boolean): HTMLElement {
+  const stale = r.state === 'stale';
+  const result = h('div', { class: 'act-result' });
+  const note = h('input', { class: 'mono', placeholder: stale ? 'A note for the agent (optional)' : 'Why not? A note for the agent (optional)', maxlength: '200', disabled: !paired, 'aria-label': 'A note for the agent' });
+  const decline = h('button', { type: 'submit', class: 'pill pill-quiet', disabled: !paired }, stale ? 'Dismiss' : 'Decline');
+  const send = async () => {
+    decline.toggleAttribute('data-busy', true);
+    try {
+      const out = await api.decline(r.id, note.value.trim());
+      if (out.ok) toast(stale ? 'Dismissed' : 'Declined');
+      else mount(result, h('pre', { class: 'lines lines-error' }, out.lines.join('\n')));
+      await loadStaff();
+    } catch (err) {
+      mount(result, h('div', { class: 'banner banner-error' }, message(err)));
+      await loadOwner();
+    }
+    decline.removeAttribute('data-busy');
+  };
+  const openIt = () => {
+    if (r.kind === 'approve') openUnit(r.ref!);
+    else document.getElementById('staff-activation')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  return h(
+    'div',
+    { class: 'role-row request-row', 'data-state': r.state },
+    h(
+      'div',
+      { class: 'unit-top' },
+      h('span', { class: 'unit-title' }, r.kind === 'approve' ? ['Approve ', h('span', { class: 'mono' }, r.ref!)] : 'Activate the staff'),
+      stale ? h('span', { class: 'loosens' }, 'stale') : null,
+    ),
+    h('div', { class: 'muted small' }, `asked by ${r.by} · ${localStamp(r.at)}${r.kind === 'approve' ? ` · ${r.digest!.slice(7, 19)}` : ''}`),
+    r.note ? h('div', { class: 'unit-why small' }, `“${r.note}”`) : null,
+    stale ? h('p', { class: 'hint hint-amber small' }, `Stale: ${r.closed?.note ?? 'it no longer matches'}. It can't be answered; dismiss it, and the agent asks again if it's still wanted.`) : null,
+    h(
+      'form',
+      {
+        class: 'editor-actions',
+        onsubmit: (e: Event) => {
+          e.preventDefault();
+          if (!decline.disabled) void send();
+        },
+      },
+      stale ? null : h('button', { type: 'button', class: 'pill pill-primary', onclick: openIt }, r.kind === 'approve' ? 'Open the unit' : 'Show the activation'),
+      paired ? note : null,
+      paired ? decline : null,
     ),
     result,
   );

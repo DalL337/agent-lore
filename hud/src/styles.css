@@ -1789,6 +1789,28 @@ body.drawer-push main {
   color: #ffd479;
 }
 
+/* Requests: what agents asked of the owner, newest last; a stale one waits only to be dismissed. */
+.request-row {
+  border-color: rgba(92, 107, 192, 0.45);
+}
+
+.request-row[data-state='stale'] {
+  border-style: dashed;
+  border-color: rgba(255, 193, 7, 0.4);
+}
+
+.request-row .editor-actions {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.request-row .editor-actions input {
+  flex: 1;
+  min-width: 12em;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 /* Proposed staff: one row per discipline, the owner's three choices under it. */
 .proposal-row .unit-title {
   color: inherit;

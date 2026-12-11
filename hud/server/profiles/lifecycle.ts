@@ -109,6 +109,7 @@ function refuse(lines: string[], what: string, command: string, hud?: 'approve' 
     '',
     `${what} changes what this project's agents work under, so only the owner can do it, at a terminal${hud ? ' or in the owner HUD' : ''}. This shell has no terminal (an agent's shell never does), so LORE didn't.`,
     `Owner: run \`${command}\` in your own terminal.${hud ? ` Or run \`lore hud --owner\` there, and ${hud} in the browser tab it opens.` : ''}`,
+    ...(hud ? [`Agent: \`${command} --ask --by <your id>\` brings it to the owner HUD as a request, and \`--wait\` waits for the answer.`] : []),
   );
   return { lines, ok: false };
 }

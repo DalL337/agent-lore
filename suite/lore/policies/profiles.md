@@ -27,6 +27,15 @@ override the policies above them (LORE.md §1).
   it (the command, or the owner HUD for approving and activating). An
   owner's "yes" in chat is their decision, not the act: the owner still
   takes it there.
+- **Requests bring those two decisions to the owner HUD.** `lore profile
+  approve <id> --ask --by <you>` and `lore profile activate --ask --by
+  <you>` decide nothing: each puts a request at the top of the owner HUD's
+  Staff panel, where the owner opens it, decides with the same checks, or
+  declines it with a note. Say in chat that it is waiting there. `--wait`
+  waits up to ten minutes for the answer; the session brief reports
+  answers that came later. A request goes stale when what it names
+  changes; ask again if it is still wanted. Ask only for what the owner
+  wants decided now: at most 20 can be open, and each shows who asked.
 - **A project hires profiles, never professionals directly,** even for a
   single role. A profile is a unit, so its staffing leaves the trail a
   settings file would skip: sources, review, approval, and the ledger.
