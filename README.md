@@ -230,6 +230,12 @@ by its digest, and every act is recorded in a ledger that shows edits.
   holds (a `project.godot` points to `game`) and never activates one
   itself. `--profiles game` selects one in `lore/profiles/project.json`.
   The catalog ships `qa`, `designer` and `game`.
+- **Probe** *(0.5.0)*. For a repository the catalog doesn't cover,
+  `npx @dall337/lore probe` gathers its fingerprints for an agent to read:
+  the README, the manifests and their dependencies, the folders, docs and
+  CI, and the repository's own rules. It needs no install and writes
+  nothing. The agent proposes what kind of repository it is and the
+  professionals it could hire; you choose.
 - **Approve and activate: yours alone.** You approve each unit at its
   digest, then activate the staff, which writes `lore/profiles/lock.json`.
   Agents can't do either: LORE asks you to type a confirmation at a real

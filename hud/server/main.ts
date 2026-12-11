@@ -19,6 +19,7 @@ import { ownerActs } from './profiles/lifecycle.ts';
 import { lockStatus } from './profiles/lock.ts';
 import { readProject } from './profiles/project.ts';
 import { loadRepoUnits } from './profiles/units.ts';
+import { gatherProbe } from './profiles/probe.ts';
 import { doneRefusal, openTasks, TASKS_DIR } from './profiles/tasks.ts';
 import { createRepoState } from './repo.ts';
 import { activateInHud, approveInHud, staffView, taskViews, unitDetail } from './staff.ts';
@@ -35,6 +36,21 @@ export { readProject } from './profiles/project.ts';
 export { resolve as resolveProfiles } from './profiles/resolve.ts';
 export { activate, approve, awaitingOwner, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
 export { describeStaffing, discover as discoverStaffing, hireChoices, hireHint, pickProfiles } from './profiles/staffing.ts';
+export { describeProbe, gatherProbe, type ProbeBundle } from './profiles/probe.ts';
+
+/**
+ * `lore probe`: a repository's fingerprints. It names the catalog profiles
+ * whose signals match when LORE's units load, and works without them.
+ */
+export function probeRepo(repo: string, options: { catalogDir: string; suiteDir?: string }) {
+  let units: ReturnType<typeof loadRepoUnits> | undefined;
+  try {
+    units = loadRepoUnits({ repo, catalogDir: options.catalogDir, suiteDir: options.suiteDir });
+  } catch {
+    units = undefined;
+  }
+  return gatherProbe(repo, { units, suiteDir: options.suiteDir });
+}
 export {
   check as checkTask,
   close as closeTask,
