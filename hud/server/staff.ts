@@ -15,6 +15,7 @@
 import type {
   DiffLine,
   StaffActivation,
+  StaffMatch,
   StaffReview,
   StaffRole,
   StaffUnit,
@@ -40,6 +41,7 @@ import {
 import { lockStatus, requirementSummary, type Lock } from './profiles/lock.ts';
 import { readProject } from './profiles/project.ts';
 import { resolve } from './profiles/resolve.ts';
+import { discover, evidenceText } from './profiles/staffing.ts';
 import { DOCS, order, type Requirement, type Unit } from './profiles/schema.ts';
 import { labeller, openFor, readTasks, sayBlock, claimSuffix } from './profiles/tasks.ts';
 import { ancestry, lookup, type RepoUnits } from './profiles/units.ts';
@@ -177,7 +179,7 @@ export function staffView(set: RepoUnits, now = new Date()): StaffView {
     flags: [...(r.units.some((u) => suspended.has(u)) ? ['suspended'] : []), ...(r.units.some((u) => changed.has(u)) ? ['changed since approval'] : [])],
   }));
   let activation: StaffView['activation'];
-  if (!hired.length && !lock?.hired.length) activation = { state: 'none', lines: [] };
+  if (!hired.length && !lock?.hired.length) activation = { state: 'none', lines: [], matches: matchesHere(set) };
   else {
     const plan = previewActivation(set, now);
     if ('key' in plan) activation = { state: 'ready', plan: activationOf(set, plan) };
@@ -195,6 +197,21 @@ export function staffView(set: RepoUnits, now = new Date()): StaffView {
     acts: ownerActs(ledger, now),
     ledger: ledger.exists ? { where: ledger.where, entries: ledger.entries.length, intact: !ledger.problems.length } : null,
   };
+}
+
+/**
+ * While nothing is hired, the profiles this repository's files point to, as
+ * `lore init`'s Staffing step finds them: the Staff panel offers those, and
+ * no profile the repository gives no sign of.
+ */
+function matchesHere(set: RepoUnits): StaffMatch[] {
+  try {
+    return discover(set)
+      .recommended.filter((c) => !c.blocked.length)
+      .map((c) => ({ ref: c.ref, title: c.title, seen: c.evidence.map(evidenceText) }));
+  } catch {
+    return [];
+  }
 }
 
 const fingerprint = (q: Requirement) => JSON.stringify([q.text, q.check, q.basis, q.waivable, q.args ?? null]);

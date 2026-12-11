@@ -226,6 +226,14 @@ export interface StaffActivation {
   confirm: { word: string; question: string }[];
 }
 
+/** A profile whose signals this repository's files bear out, while nothing is hired: what the Staff panel offers to hire. */
+export interface StaffMatch {
+  ref: string;
+  title: string;
+  /** Each signal borne out, with the files behind it. */
+  seen: string[];
+}
+
 export interface StaffView {
   project: { where: string; exists: boolean; hired: string[] };
   lock: { where: string; activated: string; short: string; hired: string[] } | null;
@@ -233,7 +241,7 @@ export interface StaffView {
   /** What project.json hires and what the lock holds, profiles first. */
   units: StaffUnit[];
   activation:
-    | { state: 'none'; lines: string[] }
+    | { state: 'none'; lines: string[]; matches: StaffMatch[] }
     | { state: 'current'; lines: string[] }
     | { state: 'blocked'; lines: string[]; waiting?: { unapproved: string[]; suspended: string[] } }
     | { state: 'ready'; plan: StaffActivation };

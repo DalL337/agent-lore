@@ -18,6 +18,7 @@ import { activate, approve, suspend, type Gate } from '../server/profiles/lifecy
 import { globMatcher } from '../server/profiles/glob.ts';
 import { describeStaffing, discover, hireChoices, hireHint, hireText, pickProfiles } from '../server/profiles/staffing.ts';
 import { loadRepoUnits, type RepoUnits } from '../server/profiles/units.ts';
+import { staffView } from '../server/staff.ts';
 import { planUninstall } from '../server/uninstall.ts';
 import { cleanup, emptyRepo } from './helpers.ts';
 import { SUITE, units, type Json } from './profile-fixtures.ts';
@@ -343,6 +344,22 @@ test('lore profile hire: adds to project.json and the profiles policy, activates
     assert.match(text(refused.lines), said);
   }
   assert.equal(await readFile(projectFile, 'utf8'), hired, 'a refusal writes nothing');
+});
+
+test("the Staff panel, while nothing is hired, offers only the profiles this repository's files point to", async () => {
+  const none = staffView(load(await repo({ 'README.md': '# A tool\n' })));
+  assert.deepEqual(none.activation.state === 'none' && none.activation.matches, [], 'no sign of any profile: nothing is offered by name');
+
+  const root = await repo({ 'project.godot': '', 'package.json': JSON.stringify({ dependencies: { react: '1' } }) });
+  const both = staffView(load(root));
+  assert.deepEqual(both.activation.state === 'none' && both.activation.matches, [
+    { ref: 'game@1.0.0', title: 'Game', seen: ['project.godot'] },
+    { ref: 'web@1.0.0', title: 'Web', seen: ['package.json depends on react'] },
+  ]);
+
+  await mkdir(path.join(root, 'lore', 'profiles'), { recursive: true });
+  await hire(root, { profiles: ['web@1.0.0'] });
+  assert.notEqual(staffView(load(root)).activation.state, 'none', 'once something is hired, the panel shows that instead');
 });
 
 test("a team's committed lock: a fresh clone's init gives its agents the staff, offline, asking nothing", async () => {

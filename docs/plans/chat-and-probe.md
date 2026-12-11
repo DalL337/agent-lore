@@ -432,9 +432,13 @@ One PR per slice, tested as the profile slices were. The release is 0.5.0.
 >   init --profiles`, with the same checks (`pickProfiles`, `hireText`).
 >   It needs `lore/`, adds `lore/policies/profiles.md` the first time as a
 >   draft does, and activates nothing. Init's own hint still says `lore
->   init --profiles`, since it pairs with `--core-only`. The HUD's
->   "Nothing is hired" panel and the Staffing step's "Also matches" line
->   now offer `lore profile hire`.
+>   init --profiles`, since it pairs with `--core-only`. The Staffing
+>   step's "Also matches" line offers `lore profile hire` with the first
+>   match. The HUD's "Nothing is hired" panel no longer says `game` in
+>   every repository, which 0.4.0 did. It offers a hire command only for
+>   a profile this repository's files match, with what was seen, as
+>   init's Staffing step finds them. Otherwise it offers the probe and
+>   `lore profile list`.
 > - **Placeholders.** Where LORE knows the value, it fills it in:
 >   - the next version is `--version 1.1.0`;
 >   - the item to settle is the first pending must, and the review role

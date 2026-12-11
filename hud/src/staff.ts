@@ -260,17 +260,34 @@ function activation(v: StaffView): HTMLElement {
 function activationSection(v: StaffView): HTMLElement {
   const a = v.activation;
   if (a.state === 'none') {
+    // The other way to staff: the proposal, when there is one, or the probe that makes one.
+    const probe = (or: boolean): Child =>
+      v.proposal
+        ? `${or ? 'Or choose' : 'Choose'} from the proposed staff in this panel.`
+        : [`${or ? 'Or ask' : 'Ask'} an agent to probe this repository and propose the professionals its work could use: it runs `, h('span', { class: 'mono' }, 'lore probe'), '.'];
     return section(
       'Hired',
       h('p', { class: 'muted' }, `Nothing is hired: ${v.project.where} ${v.project.exists ? 'hires no profile' : "doesn't exist yet"}, so this project's agents work under core rules alone.`),
-      h(
-        'p',
-        { class: 'muted small' },
-        v.proposal
-          ? 'Choose from the proposed staff, or name a profile from the catalog:'
-          : "Ask an agent to probe this repository and propose the professionals its work could use (it runs `lore probe`), or name a profile from the catalog:",
-      ),
-      command('lore profile hire game'),
+      // Only what this repository's files point to is offered by name; nothing else is guessed.
+      a.matches.length
+        ? [
+            h('p', { class: 'muted small' }, `${a.matches.length === 1 ? 'A profile matches' : 'Profiles match'} what's here. Hiring only selects; nothing applies until you approve and activate.`),
+            a.matches.map((m) =>
+              h(
+                'div',
+                { class: 'match' },
+                h('div', { class: 'unit-top' }, h('span', { class: 'mono unit-ref' }, m.ref), h('span', { class: 'unit-title' }, m.title)),
+                h('div', { class: 'muted small' }, `seen: ${m.seen.join(' · ')}`),
+                command(`lore profile hire ${m.ref.split('@')[0]}`),
+              ),
+            ),
+            h('p', { class: 'muted small' }, probe(true)),
+          ]
+        : [
+            h('p', { class: 'muted small' }, "No profile in LORE's catalog matches this repository's files. ", probe(false)),
+            h('p', { class: 'muted small' }, 'Every profile there is, matching or not:'),
+            command('lore profile list'),
+          ],
     );
   }
   if (a.state === 'current') return section('Activation', h('p', { class: 'hint' }, 'Active: the lock matches what project.json hires.'));
