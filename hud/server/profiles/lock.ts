@@ -24,6 +24,12 @@ import { loadUnits } from './units.ts';
 
 export const LOCK_FILE = 'lock.json';
 export const PROFILES_DIR = 'lore/profiles';
+/**
+ * The other place the owner approves and activates, named wherever LORE says
+ * those acts are the owner's: an agent relaying it to an owner who works in
+ * chat then points them at the HUD as well as the terminal.
+ */
+export const OWNER_HUD = 'the owner HUD (`lore hud --owner`)';
 
 export interface LockUnit {
   ref: string;
@@ -280,7 +286,7 @@ export function lockStatus(root: string, label = PROFILES_DIR): LockStatus {
     } else if (now !== u.digest) {
       status.changed.push({ ref: u.ref, was: u.digest, now });
       status.problems.push(
-        `${u.ref} changed since the owner approved it (${folder}: ${shortDigest(u.digest)} → ${shortDigest(now)}): its roles wait until the owner approves it again (\`lore profile approve ${u.ref}\`) and activates`,
+        `${u.ref} changed since the owner approved it (${folder}: ${shortDigest(u.digest)} → ${shortDigest(now)}): its roles wait until the owner approves it again and activates (\`lore profile approve ${u.ref}\` at a terminal, or in ${OWNER_HUD})`,
       );
     }
     if (approved.get(u.approval) !== u.digest) {
@@ -292,7 +298,7 @@ export function lockStatus(root: string, label = PROFILES_DIR): LockStatus {
   status.projectChanged = (project.exists ? project.digest : '') !== lock.project.digest;
   if (status.projectChanged) {
     status.problems.push(
-      `${label}/${PROJECT_FILE} ${project.exists ? 'changed' : 'is gone'} since the owner activated the lock: what it says now isn't active until the owner runs \`lore profile activate\``,
+      `${label}/${PROJECT_FILE} ${project.exists ? 'changed' : 'is gone'} since the owner activated the lock: what it says now isn't active until the owner activates it (\`lore profile activate\` at a terminal, or in ${OWNER_HUD})`,
     );
   }
 

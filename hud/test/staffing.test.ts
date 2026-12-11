@@ -134,7 +134,7 @@ test('a file signal: recommended with the files behind it, its staff, its gaps, 
   assert.match(said, /^ {4}to decide: game:levels: it has no default: set it in project\.json\n {4}limits: Assumes one game per repository\.$/m);
   assert.match(said, /^ {2}Not matched here: docs@1\.0\.0, web@1\.0\.0$/m);
   assert.deepEqual(hireChoices(s).map((c) => c.label), ['core only', 'game@1.0.0', 'choose…']);
-  assert.match(hireHint(s)!, /`lore init --profiles game` selects it, and the owner approves at a terminal; `--core-only` says no\./);
+  assert.match(hireHint(s)!, /`lore init --profiles game` selects it, and the owner approves at a terminal or in the owner HUD \(`lore hud --owner`\); `--core-only` says no\./);
 });
 
 test('a dependency signal: read from a JSON manifest’s dependency lists, and nowhere else in it', async () => {

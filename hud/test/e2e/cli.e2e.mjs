@@ -276,13 +276,18 @@ try {
   const reviewed = launcher('profile', 'review', 'web@1.0.0', '--by', 'codex', '--verdict', 'pass', '--note', 'Staffing matches the brief.');
   check(
     'lore profile review: an agent records its verdict in the ledger; git status stays empty',
-    reviewed.code === 0 && /Recorded in lore\/profiles\/ledger\.jsonl: codex · pass · Staffing matches the brief\.$/m.test(reviewed.out) && existsSync(ledger) && clean(),
+    reviewed.code === 0 &&
+      /Recorded in lore\/profiles\/ledger\.jsonl: codex · pass · Staffing matches the brief\.$/m.test(reviewed.out) &&
+      /^Next: the owner approves it: `lore profile approve web@1\.0\.0` at a terminal, or in the owner HUD \(`lore hud --owner`\)\.$/m.test(reviewed.out) &&
+      existsSync(ledger) &&
+      clean(),
     reviewed.code === 0 ? '' : reviewed.out,
   );
   const waiting = launcher('profile', 'status');
   check(
     'lore profile status: no lock, and what waits for the owner',
-    waiting.code === 0 && /^No lock: core only\./m.test(waiting.out) && /^ {2}web@1\.0\.0 · sha256:[0-9a-f]{12} · ready: `lore profile approve`$/m.test(waiting.out) && /^ {2}qa\/web@1\.0\.0 · .* needs an independent review/m.test(waiting.out),
+    waiting.code === 0 && /^No lock: core only\./m.test(waiting.out) && /^ {2}web@1\.0\.0 · sha256:[0-9a-f]{12} · ready: `lore profile approve`$/m.test(waiting.out) && /^ {2}qa\/web@1\.0\.0 · .* needs an independent review/m.test(waiting.out) &&
+      /^The owner approves at a terminal, or in the owner HUD \(`lore hud --owner`\)\.$/m.test(waiting.out),
     waiting.code === 0 ? '' : waiting.out,
   );
   const early = launcher('profile', 'activate');
@@ -328,7 +333,7 @@ try {
       /✓ lore\/profiles\/project\.json +created: hires site@1\.0\.0: selected, and nothing is active until the owner approves and activates it/.test(selected.out) &&
       /^Staffing: site@1\.0\.0 selected, waiting for the owner\./m.test(selected.out) &&
       /^ {2}site@1\.0\.0 · sha256:[0-9a-f]{12} · was written or adapted here, so it needs an independent review/m.test(selected.out) &&
-      /^Owner, at a terminal: `lore profile approve`, then `lore profile activate`\.$/m.test(selected.out) &&
+      /^Owner: `lore profile approve`, then `lore profile activate`, at a terminal\. Or both in the owner HUD \(`lore hud --owner`\)\.$/m.test(selected.out) &&
       JSON.stringify(project.profiles) === '["site@1.0.0"]' &&
       !existsSync(path.join(wired, 'lore', 'profiles', 'lock.json')) &&
       clean(),
