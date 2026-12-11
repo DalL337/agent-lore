@@ -76,7 +76,15 @@ const MARKERS: [RegExp, string][] = [
 const RULE_FILES = /^(AGENTS|CLAUDE|GEMINI|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$|^\.cursorrules$|^\.windsurfrules$|^\.cursor\/rules\/.+|^\.github\/copilot-instructions\.md$|^\.github\/instructions\/.+\.md$/i;
 const GUARD = /(^|\/)scripts?\/[^/]*(guard|lint|check)[^/]*$/i;
 const DOC = /\.(md|mdx|rst|adoc|txt)$/i;
-const DOC_DIRS = /(^|\/)(docs?|adrs?|decisions|architecture|rfcs?|design)\//i;
+/**
+ * A folder whose name says it holds documents: docs/, Docs/, designdocs/,
+ * game-design/, decisions/. "doc" alone doesn't count inside a name, since
+ * docker/ has it too.
+ */
+const DOC_DIR = /^(docs?|documentation|adrs?|decisions|architecture|rfcs?|wiki)$|docs|design/i;
+const inDocDir = (file: string) => file.split('/').slice(0, -1).some((d) => DOC_DIR.test(d));
+/** A folder's own README, one or two levels down: what that part of the repository is for. */
+const NESTED_README = /^[^/]+(\/[^/]+)?\/readme\.(md|mdx|rst|adoc|txt)$/i;
 const CI = /^\.github\/workflows\/[^/]+\.ya?ml$|^\.gitlab-ci\.ya?ml$|^azure-pipelines\.ya?ml$|^\.circleci\/config\.ya?ml$|^Jenkinsfile$/;
 
 export interface ProbeManifest {
@@ -430,7 +438,9 @@ export function gatherProbe(start: string, options: ProbeOptions = {}): ProbeBun
     types.set(ext, (types.get(ext) ?? 0) + 1);
   }
 
-  const docFiles = files.filter((f) => DOC.test(f) && DOC_DIRS.test(f));
+  // Folder READMEs first: each says what a part of the repository is, and a long docs/ folder mustn't crowd them out.
+  const readmes = new Set(files.filter((f) => NESTED_README.test(f)));
+  const docFiles = [...readmes, ...files.filter((f) => DOC.test(f) && inDocDir(f) && !readmes.has(f))];
   const docs = docFiles.slice(0, MAX_DOCS).map((file) => {
     const text = readSmall(root, file, notes);
     const title = text ? (headingsOf(text, 1)[0] ?? '') : '';
