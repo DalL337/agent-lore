@@ -20,9 +20,10 @@ import { digestFiles, normalizeText } from './digest.ts';
 import { AGENT_ID, appendEntry, SAY_AGENT } from './ledger.ts';
 import type { Act, Outcome } from './lifecycle.ts';
 import { lockStatus } from './lock.ts';
-import { readProject } from './project.ts';
+import { PROJECT_FILE, readProject } from './project.ts';
 import { resolve } from './resolve.ts';
 import { at, compareVersions, DOCS, MANIFESTS, order, SAY_ID, SCHEMA, UNIT_ID, VERSION, type Issue, type Unit } from './schema.ts';
+import { hireText, pickProfiles } from './staffing.ts';
 import { hiddenCode, lookup, shown, type RepoUnits } from './units.ts';
 
 const MAX_TITLE = 120;
@@ -41,34 +42,52 @@ export function sourceIssues(unit: Unit, root: string, now = new Date()): Issue[
   if (!m) return [];
   const level = unit.origin === 'project' ? 'error' : 'warning';
   const out: Issue[] = [];
+  // Warnings of one kind collapse into one line with a count, so nine undated sources read as one thing to do.
+  const missing = new Map<keyof typeof SAY_MISSING, { issue: Issue; path: string }[]>();
+  const undated: { issue: Issue; id: string }[] = [];
   const today = now.toISOString().slice(0, 10);
   for (const s of m.sources) {
     const where = at(s) || 'sources';
     if (s.path !== undefined) {
       const full = path.join(root, ...s.path.split('/'));
-      let problem: string | null = null;
+      let problem: keyof typeof SAY_MISSING | null = null;
       try {
         const stat = lstatSync(full);
-        if (stat.isSymbolicLink()) problem = 'is a link, which LORE doesn\'t follow';
+        if (stat.isSymbolicLink()) problem = 'link';
       } catch {
-        problem = "isn't in this repository";
+        problem = 'gone';
       }
-      if (problem) out.push({ level, at: where, message: `source "${s.id}" names ${shown(s.path)}, which ${problem}: a source nobody can open can't support anything (documentation Rule 7)` });
+      if (problem) {
+        const issue: Issue = { level, at: where, message: `source "${s.id}" names ${shown(s.path)}, which ${SAY_MISSING[problem][0]}: ${UNOPENED}` };
+        if (level === 'warning') missing.set(problem, [...(missing.get(problem) ?? []), { issue, path: shown(s.path) }]);
+        else out.push(issue);
+      }
     }
     // Only the project's own: nobody here can add an edition to LORE's catalog, whose tests hold it to the disclosure instead.
     if (s.url !== undefined && s.version === undefined && s.published === undefined && unit.origin === 'project') {
-      out.push({
-        level: 'warning',
-        at: where,
-        message: `source "${s.id}" doesn't say which version it is or when it was published: name the edition the requirements rest on, since a page changes. If the page shows neither, say so in the limitations: the date it was read is then the only edition on record`,
-      });
+      undated.push({ id: s.id, issue: { level: 'warning', at: where, message: `source "${s.id}" doesn't say which version it is or when it was published: ${EDITION}` } });
     }
     if (s.retrieved !== undefined && s.retrieved > today) {
       out.push({ level, at: field(where, 'retrieved'), message: `source "${s.id}" says it was read on ${s.retrieved}, which hasn't come yet` });
     }
   }
+  for (const [problem, all] of missing) {
+    out.push(all.length === 1 ? all[0].issue : { level: 'warning', at: 'sources', message: `${all.length} sources name files that ${SAY_MISSING[problem][1]}: ${all.map((x) => x.path).join(', ')}. ${UNOPENED[0].toUpperCase()}${UNOPENED.slice(1)}` });
+  }
+  if (undated.length > 1) {
+    out.push({ level: 'warning', at: 'sources', message: `${undated.length} sources (${undated.map((x) => `"${x.id}"`).join(', ')}) don't say which version they are or when they were published: ${EDITION}` });
+  } else if (undated.length) out.push(undated[0].issue);
   return out;
 }
+
+/** Why a source's file can't be opened: said of one, and of several. */
+const SAY_MISSING = {
+  gone: ["isn't in this repository", "aren't in this repository"],
+  link: ["is a link, which LORE doesn't follow", "are links, which LORE doesn't follow"],
+} as const;
+const UNOPENED = "a source nobody can open can't support anything (documentation Rule 7)";
+const EDITION =
+  'name the edition the requirements rest on, since a page changes. If the page shows neither, say so in the limitations: the date it was read is then the only edition on record';
 
 const field = (base: string, key: string) => `${base}.${key}`;
 
@@ -149,6 +168,38 @@ export function barebonesHires(root: string): string[] {
   return [...new Set(lock.roles.filter((r) => r.units.length === 2).map((r) => r.professional.split('@')[0]))].sort(order);
 }
 
+// ── lore profile hire ───────────────────────────────────────────────
+
+/**
+ * `lore profile hire <profile>…`: add profiles to lore/profiles/project.json
+ * (docs/plans/chat-and-probe.md, part 5). A plan change, as `lore init
+ * --profiles` makes: an agent can make it, and nothing is active until the
+ * owner approves and activates. Without a version, the latest one that
+ * validates.
+ */
+export function hire(act: Pick<Act, 'set' | 'suiteDir'>, names: string[]): Outcome {
+  const { set } = act;
+  if (!names.length) return refuse('usage: lore profile hire <profile>[@<version>] …   (`lore profile list` shows the profiles)');
+  if (!existsSync(path.join(set.root, 'lore'))) return refuse("LORE isn't installed in this repository (no lore/): `lore init` first.");
+  const { refs, problems } = pickProfiles(set, names.flatMap((n) => n.split(',')));
+  if (problems.length) return refuse(...problems.map((p) => `✗ ${p}`));
+  const hired = hireText(set, refs);
+  if ('problem' in hired) return refuse(`${hired.problem}.`);
+  const where = `${set.labels.project}/${PROJECT_FILE}`;
+  if (!hired.added.length) return { ok: true, lines: [`${where} hires ${refs.join(', ')} already.`] };
+  mkdirSync(set.projectDir, { recursive: true });
+  writeFileSync(path.join(set.projectDir, PROJECT_FILE), hired.text);
+  const added = addProfilesPolicy(set.root, act.suiteDir);
+  return {
+    ok: true,
+    lines: [
+      `Hired ${hired.added.join(', ')} in ${where}: selected, and nothing is active until the owner approves and activates it.`,
+      ...(added ? [added] : []),
+      '`lore profile status` shows what waits. A unit written or adapted here needs an independent review first; then the owner approves and activates, at a terminal or in the owner HUD (`lore profile approve --ask` brings it there as a request).',
+    ],
+  };
+}
+
 // ── lore profile new ────────────────────────────────────────────────
 
 export interface NewOptions {
@@ -164,6 +215,11 @@ export interface NewOptions {
 }
 
 const refuse = (...lines: string[]): Outcome => ({ ok: false, lines });
+/** The version after this one, for a suggested command: the next minor. */
+const nextMinor = (v: string) => {
+  const [major, minor] = v.split('.').map(Number);
+  return Number.isInteger(major) && Number.isInteger(minor) ? `${major}.${minor + 1}.0` : 'X.Y.Z';
+};
 
 /** `lore profile new`: write a draft into lore/profiles/ and record who drafted it. */
 export async function newUnit(act: Act, id: string | undefined, opts: NewOptions): Promise<Outcome> {
@@ -192,7 +248,7 @@ export async function newUnit(act: Act, id: string | undefined, opts: NewOptions
     if (!from.manifest) return refuse(`${from.ref} has errors of form, so it can't be copied: \`lore profile validate ${from.ref}\`.`);
   } else if (versions.length) {
     const latest = [...versions].sort((a, b) => compareVersions(b.version, a.version))[0];
-    return refuse(`${id} exists (${versions.map((u) => `${u.version}${u.origin === 'catalog' ? " in LORE's catalog" : ''}`).join(', ')}). A new version starts from one: \`lore profile new ${id} --from ${latest.ref} --version <x.y.z> --by <you>\`.`);
+    return refuse(`${id} exists (${versions.map((u) => `${u.version}${u.origin === 'catalog' ? " in LORE's catalog" : ''}`).join(', ')}). A new version starts from one: \`lore profile new ${id} --from ${latest.ref} --version ${nextMinor(latest.version)} --by YOUR-ID\`.`);
   }
   const version = opts.version ?? (from ? undefined : '1.0.0');
   if (!version) return refuse(`--version says which version this is: a later one than ${from!.version}.`);
@@ -234,7 +290,7 @@ export async function newUnit(act: Act, id: string | undefined, opts: NewOptions
       `Drafted ${ref}, a ${kind}${note ? ` (${note})` : ''}: ${folder}${MANIFESTS[kind]} and ${DOCS[kind]}.`,
       `Recorded in ${status.ledger.where}: drafted by ${opts.by}, so its review comes from another session or harness, or the owner (D2).`,
       ...(added ? [added] : []),
-      `Next, as lore/policies/profiles.md describes: research it in a journal, write what its sources support, and \`lore profile validate ${ref}\`. Then an independent review (\`lore profile review ${ref} --by <reviewer> --verdict pass\`) and the owner's approval. Until the owner activates it, it applies to nothing.`,
+      `Next, as lore/policies/profiles.md describes: research it in a journal, write what its sources support, and \`lore profile validate ${ref}\`. Then an independent review (\`lore profile review ${ref} --by REVIEWER-ID --verdict pass\`) and the owner's approval. Until the owner activates it, it applies to nothing.`,
     ],
   };
 }

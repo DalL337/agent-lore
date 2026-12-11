@@ -102,7 +102,7 @@ test('recording keeps the proposal in .lore/probe/, the newest one counts, and -
   assert.equal(first.ok, true, first.lines.join('\n'));
   assert.match(first.lines[0], /^Recorded the proposal \(2026-12-11T10-00-00-000Z\.json\): 3 professionals for A desktop IDE\.$/);
   assert.ok(first.lines.some((l) => /qa · QA · catalog: qa@1\.0\.0 · not chosen yet/.test(l)));
-  assert.match(first.lines.at(-1)!, /lore probe choose <id> hire\|rules\|later --by <you>/);
+  assert.match(first.lines.at(-1)!, /lore probe choose ID hire\|rules\|later --by YOUR-ID/);
 
   const second = proposal();
   second.kind.name = 'A desktop IDE with a plugin market';
@@ -131,7 +131,7 @@ test('the owner chooses hire, keep to my rules, or not now, for each; an agent r
   assert.deepEqual(one.lines, ['QA: keep to my rules.', '2 still to choose.']);
   assert.equal(chooseInHud(data, 'ux', 'later', later(2)).ok, true);
   const last = chooseInHud(data, 'language-tooling', 'hire', later(3));
-  assert.match(last.lines[1], /Every professional has a choice: `lore probe apply --by <you>`/);
+  assert.match(last.lines[1], /Every professional has a choice: `lore probe apply --by YOUR-ID`/);
 
   const p = latestProposal(data)!.proposal;
   assert.equal(unchosen(p), 0);
@@ -171,12 +171,12 @@ test('applying turns the hires into cards on the board, once; a later hire adds 
   assert.equal(draft.column, intake);
   assert.match(draft.notes ?? '', /- QA: catalog: qa@1\.0\.0\n- Language tooling: to write \(scope: src\/lsp\/\*\*\)/);
   assert.match(draft.notes ?? '', /^The owner chose this staff from the proposal of 2026-12-11 \(A desktop IDE\):/);
-  assert.match(draft.notes ?? '', /lore profile new <id> --profile --by <you>/);
+  assert.match(draft.notes ?? '', /lore profile new PROFILE-ID --profile --by YOUR-ID/);
   assert.doesNotMatch(draft.notes ?? '', /UX designer/, 'not now is not hired');
   const write = b.cards.find((c) => c.title === 'Write the Language tooling professional')!;
   assert.match(write.notes ?? '', /Evidence: src\/lsp\//);
   assert.match(write.notes ?? '', /start only when the owner asks/);
-  assert.match(write.notes ?? '', /lore profile new language-tooling --by <you>/);
+  assert.match(write.notes ?? '', /lore profile new language-tooling --by YOUR-ID/);
 
   assert.deepEqual((await applyProposal(data, board, 'claude-a')).lines, ['The cards for these hires are on the board already.']);
   assert.equal((await board.read()).cards.length, 2);
@@ -186,7 +186,7 @@ test('applying turns the hires into cards on the board, once; a later hire adds 
   const again = await applyProposal(data, board, 'codex-b', later(20));
   assert.deepEqual(again.lines.slice(0, 2), ['Added 1 card to the board:', '  + Specialize the UX designer professional']);
   const ux = (await board.read()).cards.find((c) => c.title === 'Specialize the UX designer professional')!;
-  assert.match(ux.notes ?? '', /lore profile new designer\/ux --extends designer@1\.0\.0 --by <you>/);
+  assert.match(ux.notes ?? '', /lore profile new designer\/ux --extends designer@1\.0\.0 --by YOUR-ID/);
   const applied = latestProposal(data)!.proposal.applied!;
   assert.equal(applied.by, 'codex-b');
   assert.deepEqual(applied.hired, ['language-tooling', 'qa', 'ux']);

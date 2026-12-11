@@ -267,7 +267,7 @@ const BLIND = 'LORE sees only what a profile declares: work that no profile cove
 /** `lore init`'s Staffing step, before anything is chosen. */
 export function describeStaffing(s: Staffing): string[] {
   const lines: string[] = [];
-  const also = s.recommended.length ? [`  Also matches here: ${s.recommended.map((c) => c.ref).join(', ')} (\`lore init --profiles <id>\` adds one)`] : [];
+  const also = s.recommended.length ? [`  Also matches here: ${s.recommended.map((c) => c.ref).join(', ')} (\`lore profile hire ${s.recommended[0].ref.split('@')[0]}\` hires one)`] : [];
   if (!s.project.ok) {
     lines.push(`Staffing: ${s.project.where} has errors, so LORE leaves staffing alone: \`lore profile resolve\` lists them.`);
   } else if (s.active) {

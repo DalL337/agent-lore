@@ -228,8 +228,9 @@ by its digest, and every act is recorded in a ledger that shows edits.
 
 - **Hire.** `lore init` recommends profiles from what the repository
   holds (a `project.godot` points to `game`) and never activates one
-  itself. `--profiles game` selects one in `lore/profiles/project.json`.
-  The catalog ships `qa`, `designer` and `game`.
+  itself. `--profiles game` selects one in `lore/profiles/project.json`,
+  and so does `lore profile hire game` *(0.5.0)*, later, which an agent can
+  run for you. The catalog ships `qa`, `designer` and `game`.
 - **Probe** *(0.5.0)*. For a repository the catalog doesn't cover,
   `npx @dall337/lore probe` gathers its fingerprints for an agent to read:
   the README, the manifests and their dependencies, the folders, docs and
@@ -274,7 +275,9 @@ lore hud --owner
 
 It takes over from the background HUD and opens a browser tab through a
 one-time link. That tab can approve and activate, with the same words the
-terminal asks you to type, until you press Ctrl+C. Enter opens a new tab
+terminal asks you to type, until you press Ctrl+C. *(0.5.0)* When several
+units wait, one form lists them all: type each one's id, and one button
+approves the ones you filled in. Enter opens a new tab
 and ends the old one's session. Every other HUD, including one an agent
 starts, shows the same pages and can't act. The board works the same in
 both.

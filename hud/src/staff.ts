@@ -270,7 +270,7 @@ function activationSection(v: StaffView): HTMLElement {
           ? 'Choose from the proposed staff, or name a profile from the catalog:'
           : "Ask an agent to probe this repository and propose the professionals its work could use (it runs `lore probe`), or name a profile from the catalog:",
       ),
-      command('lore init --profiles game'),
+      command('lore profile hire game'),
     );
   }
   if (a.state === 'current') return section('Activation', h('p', { class: 'hint' }, 'Active: the lock matches what project.json hires.'));
@@ -534,7 +534,89 @@ function unitRow(u: StaffUnit): HTMLElement {
 
 function units(v: StaffView): HTMLElement | null {
   if (!v.units.length) return null;
-  return section('Units', h('div', { class: 'unit-list' }, v.units.map(unitRow)));
+  const ready = v.units.filter((u) => u.state === 'ready');
+  return section('Units', ready.length > 1 ? approveSeveral(ready) : null, h('div', { class: 'unit-list' }, v.units.map(unitRow)));
+}
+
+/**
+ * Every unit ready for approval on one form (docs/plans/chat-and-probe.md,
+ * part 5): each keeps its own typed id (D1), and one button approves the
+ * ones filled in, one act each, as the unit page does.
+ */
+function approveSeveral(ready: StaffUnit[]): HTMLElement {
+  const paired = state.owner.paired;
+  const result = h('div', { class: 'act-result' });
+  const key = (u: StaffUnit) => `approve:${u.ref}:${u.digest}`;
+  const rows = ready.map((u) => {
+    const input = h('input', {
+      class: 'mono',
+      value: typed.get(key(u)) ?? '',
+      placeholder: `type ${u.id}`,
+      autocomplete: 'off',
+      spellcheck: 'false',
+      disabled: !paired,
+      'aria-label': `Type ${u.id} to approve ${u.ref}`,
+      oninput: () => {
+        typed.set(key(u), input.value);
+        sync();
+      },
+    });
+    return { u, input };
+  });
+  const filled = () => rows.filter(({ input }) => input.value.trim() !== '');
+  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Approve');
+  const sync = () => {
+    const chosen = filled();
+    for (const { u, input } of rows) input.setAttribute('aria-invalid', String(input.value.trim() !== '' && input.value.trim() !== u.id));
+    // A wrong id anywhere holds the button: it approves exactly what was typed, or nothing.
+    button.disabled = !paired || !chosen.length || chosen.some(({ u, input }) => input.value.trim() !== u.id);
+    button.textContent = chosen.length > 1 ? `Approve ${chosen.length}` : 'Approve';
+  };
+  sync();
+  const submit = async () => {
+    button.toggleAttribute('data-busy', true);
+    const failed: string[] = [];
+    let approved = 0;
+    try {
+      for (const { u, input } of filled()) {
+        const out = await api.approve(u.ref, u.digest, input.value);
+        if (out.ok) {
+          approved++;
+          typed.delete(key(u));
+        } else failed.push(`${u.ref}:`, ...out.lines.map((l) => `  ${l}`));
+      }
+    } catch (err) {
+      failed.push(message(err));
+      await loadOwner();
+    }
+    if (approved) toast(`Approved ${approved === 1 ? 'one unit' : `${approved} units`}`);
+    if (failed.length) mount(result, h('pre', { class: 'lines lines-error' }, failed.join('\n')));
+    button.removeAttribute('data-busy');
+    // Each approval is its own act; what's left to approve renders from the new state.
+    if (approved) await loadStaff();
+  };
+  return h(
+    'form',
+    {
+      class: 'confirm approve approve-several',
+      onsubmit: (e: Event) => {
+        e.preventDefault();
+        if (!button.disabled) void submit();
+      },
+    },
+    h('p', null, `${ready.length} units are ready for your approval. Open each to read what it asks of the agents, then type its id to approve it; leave one empty to decide later.`),
+    rows.map(({ u, input }) =>
+      h(
+        'div',
+        { class: 'approve-row' },
+        h('span', { class: 'field-label' }, h('span', { class: 'mono' }, u.ref), ' ', h('span', { class: 'muted' }, `${u.short}${u.fromCatalog ? " · LORE's catalog, unchanged" : ''}`)),
+        input,
+        h('button', { type: 'button', class: 'pill', onclick: () => openUnit(u.ref) }, 'Open'),
+      ),
+    ),
+    h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command('lore profile approve')),
+    result,
+  );
 }
 
 function roles(v: StaffView): HTMLElement | null {

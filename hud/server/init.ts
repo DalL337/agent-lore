@@ -272,7 +272,7 @@ export function walk(dir: string, base = dir): string[] {
 export function locate(cwd: string): { here: string; main: string } {
   const top = git(cwd, ['rev-parse', '--show-toplevel']);
   if (!top) {
-    throw new InitError('not a git repository. Run `git init` first, or try the HUD without installing anything: `lore hud --data <folder>`.');
+    throw new InitError('not a git repository. Run `git init` first, or try the HUD without installing anything: `lore hud --data ../lore-data` (any folder outside a repository).');
   }
   const here = path.resolve(top);
   return { here, main: path.resolve(mainWorktree(here)) };

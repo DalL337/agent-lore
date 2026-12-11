@@ -13,6 +13,7 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { applyPlan, checkRepo, describePlan, InitError, pending, planInit } from '../server/init.ts';
+import { hire as hireProfiles } from '../server/profiles/authoring.ts';
 import { activate, approve, suspend, type Gate } from '../server/profiles/lifecycle.ts';
 import { globMatcher } from '../server/profiles/glob.ts';
 import { describeStaffing, discover, hireChoices, hireHint, hireText, pickProfiles } from '../server/profiles/staffing.ts';
@@ -202,7 +203,7 @@ test('hired and waiting for the owner: said so, and not offered again', async ()
   assert.deepEqual(s.hired, ['web@1.0.0']);
   assert.deepEqual(s.recommended.map((c) => c.ref), ['game@1.0.0']);
   const said = text(describeStaffing(s));
-  assert.match(said, /^Staffing: lore\/profiles\/project\.json hires web@1\.0\.0, not active yet: `lore profile status` shows what waits for the owner\.\n {2}Also matches here: game@1\.0\.0 \(`lore init --profiles <id>` adds one\)$/);
+  assert.match(said, /^Staffing: lore\/profiles\/project\.json hires web@1\.0\.0, not active yet: `lore profile status` shows what waits for the owner\.\n {2}Also matches here: game@1\.0\.0 \(`lore profile hire game` hires one\)$/);
   assert.deepEqual(hireChoices(s), []);
   assert.equal(hireHint(s), null);
 
@@ -307,6 +308,41 @@ test('init --profiles refuses what it can’t hire, before anything is written',
   assert.throws(() => planInit({ ...options, profiles: ['web'], catalogDir: undefined }), /LORE's catalog wasn't given/);
   assert.equal(existsSync(path.join(root, 'lore')), false);
   assert.equal(planInit({ ...options, profiles: ['web'], sync: false }).hire.length, 1);
+});
+
+test('lore profile hire: adds to project.json and the profiles policy, activates nothing, and refuses before writing', async () => {
+  const root = await repo({ 'package.json': JSON.stringify({ dependencies: { react: '1' } }) });
+  const projectFile = path.join(root, 'lore', 'profiles', 'project.json');
+  const hireAct = () => ({ set: load(root), suiteDir: SUITE });
+
+  assert.match(text(hireProfiles(hireAct(), ['web']).lines), /^LORE isn't installed in this repository \(no lore\/\): `lore init` first\.$/);
+  await mkdir(path.join(root, 'lore', 'policies'), { recursive: true });
+  assert.match(text(hireProfiles(hireAct(), []).lines), /^usage: lore profile hire/);
+
+  const first = hireProfiles(hireAct(), ['web']);
+  assert.equal(first.ok, true, text(first.lines));
+  assert.match(first.lines[0], /^Hired web@1\.0\.0 in lore\/profiles\/project\.json: selected, and nothing is active until the owner approves and activates it\.$/);
+  assert.match(text(first.lines), /^Added lore\/policies\/profiles\.md/m);
+  assert.deepEqual(JSON.parse(await readFile(projectFile, 'utf8')).profiles, ['web@1.0.0']);
+  assert.equal(existsSync(path.join(root, 'lore', 'profiles', 'lock.json')), false, 'hiring activates nothing');
+
+  assert.deepEqual(hireProfiles(hireAct(), ['web@1.0.0']).lines, ['lore/profiles/project.json hires web@1.0.0 already.']);
+  const two = hireProfiles(hireAct(), ['game,docs']);
+  assert.match(two.lines[0], /^Hired docs@1\.0\.0, game@1\.0\.0 in/);
+  assert.doesNotMatch(text(two.lines), /Added lore\/policies/, 'the policy is added once, and then it is the owner’s');
+  const hired = await readFile(projectFile, 'utf8');
+  assert.deepEqual(JSON.parse(hired).profiles, ['docs@1.0.0', 'game@1.0.0', 'web@1.0.0']);
+
+  for (const [names, said] of [
+    [['tester'], /tester is a professional/],
+    [['nope', 'web'], /no profile "nope"/],
+    [['web@2.0.0'], /there's no web@2\.0\.0 \(versions here: 1\.0\.0\)/],
+  ] as const) {
+    const refused = hireProfiles(hireAct(), [...names]);
+    assert.equal(refused.ok, false);
+    assert.match(text(refused.lines), said);
+  }
+  assert.equal(await readFile(projectFile, 'utf8'), hired, 'a refusal writes nothing');
 });
 
 test("a team's committed lock: a fresh clone's init gives its agents the staff, offline, asking nothing", async () => {

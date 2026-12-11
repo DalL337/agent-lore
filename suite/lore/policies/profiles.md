@@ -51,8 +51,9 @@ override the policies above them (LORE.md §1).
    staff and reviews, its gaps, its limitations, and what is left to
    decide. "Core only" is always a valid answer.
 3. The owner chooses. The choice is a plan change to
-   `lore/profiles/project.json`; the owner then approves and activates, at
-   a terminal or in the owner HUD.
+   `lore/profiles/project.json`, which `lore profile hire <profile>` makes
+   for you; the owner then approves and activates, at a terminal or in the
+   owner HUD.
 4. When nothing fits the work, say so, and offer the probe. The owner can
    stay on core rules, hire a base professional through the closest
    profile, or ask for a new profile (§3).

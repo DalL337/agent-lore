@@ -484,7 +484,7 @@ export function resolve(set: Pick<UnitSet, 'find'>, project: ProjectFile): Resol
       settled: decision ? `decided ${decision.decided}: ${decision.decision}` : null,
       ...(decision
         ? {}
-        : { remedy: `record the owner's decision in project.json: "resolutions": [{ "between": ["${ends[0]}", "${ends[1]}"], "decided": "<YYYY-MM-DD>", "decision": "…", "settles": [<requirement ids>] }]` }),
+        : { remedy: `record the owner's decision in project.json: "resolutions": [{ "between": ["${ends[0]}", "${ends[1]}"], "decided": "${new Date().toISOString().slice(0, 10)}", "decision": "…", "settles": [<requirement ids>] }]` }),
     });
   }
   config.resolutions.forEach((d, i) => {

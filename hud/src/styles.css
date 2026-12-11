@@ -1966,6 +1966,38 @@ ul.plain {
   opacity: 0.5;
 }
 
+/* Several units on one form: the unit, its typed id, and a way to read it first. */
+.approve-several {
+  margin: 0 0 12px;
+}
+
+.approve-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8em, 14em) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.approve-row input {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.approve-row input[aria-invalid='true'] {
+  border-color: #ef9a9a;
+  background: rgba(239, 83, 80, 0.1);
+}
+
+@media (max-width: 560px) {
+  .approve-row {
+    grid-template-columns: 1fr auto;
+  }
+
+  .approve-row .field-label {
+    grid-column: 1 / -1;
+  }
+}
+
 .pill:disabled {
   opacity: 0.45;
   cursor: not-allowed;

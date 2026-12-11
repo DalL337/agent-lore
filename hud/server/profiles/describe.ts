@@ -40,7 +40,8 @@ export function describeList(set: UnitSet, labels: Labels): string[] {
     lines.push(...table(rows));
   }
   const troubled = set.units.some((u) => u.issues.length > 0) || set.problems.length > 0;
-  lines.push(troubled ? '`lore profile validate` lists the problems.' : '`lore profile show <id>` shows one; `lore profile validate` checks them all.');
+  const example = set.units.find((u) => u.origin === 'project')?.id ?? set.units[0]?.id;
+  lines.push(troubled ? '`lore profile validate` lists the problems.' : `${example ? `\`lore profile show ${example}\` shows one; ` : ''}\`lore profile validate\` checks them all.`);
   return lines;
 }
 
@@ -81,7 +82,7 @@ export function describeUnit(unit: Unit, set: UnitSet): string[] {
     const rows = [...chain].reverse().flatMap((u) =>
       (u.manifest?.requirements ?? []).map((r) => [raised.has(r.id) && r.level === 'should' ? 'must' : r.level, r.id, `from ${u.ref}${raised.has(r.id) && r.level === 'should' ? ', raised from should' : ''}`]),
     );
-    if (rows.length) lines.push('', `Inherited (${rows.length}): \`lore profile show <id>\` on the base for the text`, ...table(rows));
+    if (rows.length) lines.push('', `Inherited (${rows.length}): \`lore profile show ${chain[0].ref}\` gives the text`, ...table(rows));
   }
   if (m.requirements.length) {
     lines.push('', `Requirements (${m.requirements.length})`);

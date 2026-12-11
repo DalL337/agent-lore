@@ -9,6 +9,7 @@
 //   lore connect    [claude|codex] [--repo <path>]
 //   lore memory     seed|check <memory-dir> [--repo <path>]
 //   lore profile    list|show <id>[@<version>]|validate [<id>…]|resolve [--json]|status [--repo <path>]
+//   lore profile    hire <profile>[@<version>]…   (selects it in project.json; nothing is active until the owner activates)
 //   lore profile    new <id> [--extends <id>] [--profile] [--from <id@version> --version <x.y.z>] [--title <text>] --by <agent-id>
 //   lore profile    review <id> --by <agent-id> --verdict pass|changes [--note <text>]
 //   lore profile    approve [<id>…]|activate|remove <profile>|upgrade <profile> [--to <version>]|rollback [<digest>]
@@ -855,7 +856,7 @@ function regenerate(server, repo) {
 }
 
 const READING = ['list', 'show', 'validate', 'resolve', 'status'];
-const ACTS = ['new', 'review', 'approve', 'activate', 'remove', 'upgrade', 'rollback', 'suspend', 'unsuspend'];
+const ACTS = ['hire', 'new', 'review', 'approve', 'activate', 'remove', 'upgrade', 'rollback', 'suspend', 'unsuspend'];
 
 /**
  * `lore profile …`: the profiles and professionals this repository can see,
@@ -989,7 +990,7 @@ async function profile() {
     await ask(server, set, action, names);
     return;
   }
-  if (flag('--wait')) fail('--wait goes with --ask: `lore profile approve <id> --ask --wait --by <your id>`');
+  if (flag('--wait')) fail('--wait goes with --ask: `lore profile approve PROFILE-ID --ask --wait --by YOUR-ID`');
   if (ACTS.includes(action)) {
     const one = () => {
       if (names.length !== 1) fail(`usage: lore profile ${action} <id>[@<version>]`);
@@ -997,7 +998,8 @@ async function profile() {
     };
     const act = { set, gate: ownerGate(), suiteDir };
     const outcome =
-      action === 'new' ? await server.newProfileUnit(act, names[0], { by: option('--by'), extends: option('--extends'), profile: flag('--profile'), version: option('--version'), from: option('--from'), title: option('--title') })
+      action === 'hire' ? server.hireProfiles(act, names)
+      : action === 'new' ? await server.newProfileUnit(act, names[0], { by: option('--by'), extends: option('--extends'), profile: flag('--profile'), version: option('--version'), from: option('--from'), title: option('--title') })
       : action === 'review' ? await server.review(act, one(), { by: option('--by'), verdict: option('--verdict'), note: option('--note') })
       : action === 'approve' ? await server.approve(act, names)
       : action === 'activate' ? await server.activate(act)
@@ -1318,6 +1320,7 @@ const USAGE = `lore ${version}
   lore profile    the profiles and professionals here and in LORE's catalog: list · show <id> · validate (exit 1 on an error)
                   · resolve [--json]: what lore/profiles/project.json hires adds up to (exit 1 unless it resolves cleanly)
                   · status: the lock, its roles, drift, and what waits for the owner
+                  · hire <profile>[@<version>] …: add it to lore/profiles/project.json (a plan change; nothing is active until the owner activates)
                   · new <id> [--extends <professional>] [--profile] [--from <id@version> --version <x.y.z>] --by <agent-id>: a draft in lore/profiles/
                   · review <id> --by <agent-id> --verdict pass|changes · suspend <id> --by <agent-id> --reason <text>
                   · upgrade <profile> [--to <version>]: the requirement diff (the owner switches project.json at a terminal)

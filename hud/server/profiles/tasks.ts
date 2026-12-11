@@ -760,7 +760,7 @@ function changes(before: Pick<TaskRecord, 'roles' | 'items'>, after: Pick<TaskRe
 }
 
 const NEXT = (r: TaskRecord) =>
-  `Each item's text: \`lore task show ${r.id}\`. Settle one: \`lore task status ${r.id} <item> satisfied --evidence <where it shows> --by <you>\`.${r.items.some(isBuiltin) ? ` LORE runs the built-in checks: \`lore task check ${r.id} --by <you>\`.` : ''} A review: \`lore task review ${r.id} --as <role> --by <reviewer> --verdict pass\`. Then \`lore task close ${r.id}\`, before the card moves to Done.`;
+  `Each item's text: \`lore task show ${r.id}\`. Settle one: \`lore task status ${r.id} ${(r.items.find((i) => i.check === 'evidence' && i.status === 'pending' && i.level === 'must') ?? r.items.find((i) => i.check === 'evidence' && i.status === 'pending'))?.id ?? 'ITEM-ID'} satisfied --evidence "WHERE IT SHOWS" --by YOUR-ID\`.${r.items.some(isBuiltin) ? ` LORE runs the built-in checks: \`lore task check ${r.id} --by YOUR-ID\`.` : ''} A review: \`lore task review ${r.id} --as ${r.items.find((i) => i.check === 'review')?.reviewers?.[0] ?? 'ROLE'} --by REVIEWER-ID --verdict pass\`. Then \`lore task close ${r.id}\`, before the card moves to Done.`;
 
 const isBuiltin = (i: TaskItem) => i.check.startsWith('builtin:');
 
@@ -803,7 +803,7 @@ export async function open(act: TaskAct, opts: { id?: string; card?: string; pat
   const cards = cardsOn(act.boardPath);
   if (opts.card !== undefined && !cards?.has(opts.card)) return refuse(`--card ${opts.card}: no card has that id on the board${act.boardPath ? ` (${shown(act, act.boardPath)})` : ''}.`);
   const id = opts.id ?? opts.card;
-  if (!id) return refuse('Name the task: `lore task open <id>`, or `--card <card id>` to take the card\'s.');
+  if (!id) return refuse('Name the task: `lore task open TASK-ID`, or `--card CARD-ID` to take the card\'s.');
   if (!TASK_ID.test(id)) return refuse(`"${id}" isn't ${SAY_TASK}${opts.id ? '' : ': give the task an id of its own, and --card links it'}.`);
   const card = opts.card ?? (cards?.has(id) ? id : undefined);
   const paths = readPaths(opts.paths);
@@ -858,7 +858,7 @@ export function show(act: TaskAct, id?: string): Outcome {
   const held = suspensions(lockStatus(act.set.root, act.set.labels.project).ledger);
   if (id === undefined) {
     const all = readTasks(act.tasksDir);
-    if (!all.length) return { ok: true, lines: [`No tasks yet (${shown(act, act.tasksDir)}/). \`lore task open <id> --paths <globs> --by <you>\` starts one, when the owner has activated staff.`] };
+    if (!all.length) return { ok: true, lines: [`No tasks yet (${shown(act, act.tasksDir)}/). \`lore task open TASK-ID --paths GLOBS --by YOUR-ID\` starts one, when the owner has activated staff.`] };
     const lines = [`Tasks (${shown(act, act.tasksDir)}/):`];
     for (const t of all) {
       if (!t.record) {
@@ -906,9 +906,9 @@ export async function setStatus(act: TaskAct, id: string, itemId: string | undef
   let evidence = opts.evidence;
   let reason = opts.reason;
   if (to === 'satisfied') {
-    if (item.check === 'review') return refuse(`${item.id} is settled by a review, not by whoever did the work: \`lore task review ${id} --as <role> --by <reviewer> --verdict pass\` (D2).`);
-    if (item.check === 'owner') return refuse(`${item.id} is settled by the owner's review: \`lore task review ${id} --as <role> --by owner\`, at a terminal.`);
-    if (isBuiltin(item)) return refuse(`${item.id} is checked by ${item.check}, which LORE runs: \`lore task check ${id} --by <you>\` records what it finds. It can't be marked satisfied by hand.`);
+    if (item.check === 'review') return refuse(`${item.id} is settled by a review, not by whoever did the work: \`lore task review ${id} --as ${item.reviewers?.[0] ?? 'ROLE'} --by REVIEWER-ID --verdict pass\` (D2).`);
+    if (item.check === 'owner') return refuse(`${item.id} is settled by the owner's review: \`lore task review ${id} --as ${item.roles[0] ?? 'ROLE'} --by owner\`, at a terminal.`);
+    if (isBuiltin(item)) return refuse(`${item.id} is checked by ${item.check}, which LORE runs: \`lore task check ${id} --by YOUR-ID\` records what it finds. It can't be marked satisfied by hand.`);
     if (item.check !== 'evidence') return refuse(`${item.id} is checked by ${item.check}, which only LORE runs: it can't be marked satisfied by hand, since a check that didn't run never counts as passing.`);
     if (!evidence) return refuse('--evidence says where it shows: a journal, a PR, a file, or a check\'s output.');
     reason = undefined;
