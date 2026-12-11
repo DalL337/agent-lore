@@ -244,7 +244,8 @@ export function discover(set: RepoUnits): Staffing {
 
 // ── As the owner reads it ───────────────────────────────────────────
 
-function evidenceText(e: Evidence): string {
+/** One signal and the files behind it, as the owner reads it (init and the Staff panel). */
+export function evidenceText(e: Evidence): string {
   if (e.plain && e.files.length === 1) return e.signal;
   const named = e.files.slice(0, EXAMPLES).map((f) => shown(clip(f, 60)));
   return `${e.signal} (${named.join(', ')}${e.files.length > EXAMPLES ? `, +${e.files.length - EXAMPLES}` : ''})`;
@@ -267,7 +268,7 @@ const BLIND = 'LORE sees only what a profile declares: work that no profile cove
 /** `lore init`'s Staffing step, before anything is chosen. */
 export function describeStaffing(s: Staffing): string[] {
   const lines: string[] = [];
-  const also = s.recommended.length ? [`  Also matches here: ${s.recommended.map((c) => c.ref).join(', ')} (\`lore init --profiles <id>\` adds one)`] : [];
+  const also = s.recommended.length ? [`  Also matches here: ${s.recommended.map((c) => c.ref).join(', ')} (\`lore profile hire ${s.recommended[0].ref.split('@')[0]}\` hires one)`] : [];
   if (!s.project.ok) {
     lines.push(`Staffing: ${s.project.where} has errors, so LORE leaves staffing alone: \`lore profile resolve\` lists them.`);
   } else if (s.active) {

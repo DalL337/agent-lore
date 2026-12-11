@@ -308,7 +308,17 @@ try {
     ],
     reviews: [{ of: 'designer', by: 'tester' }],
   });
-  await hire(['web@1.0.0']);
+  const hiredByCommand = launcher('profile', 'hire', 'web');
+  const hiredAgain = launcher('profile', 'hire', 'web@1.0.0');
+  check(
+    'lore profile hire: project.json hires it, nothing is active, and hiring it again changes nothing',
+    hiredByCommand.code === 0 &&
+      /^Hired web@1\.0\.0 in lore\/profiles\/project\.json: selected, and nothing is active until the owner approves and activates it\.$/m.test(hiredByCommand.out) &&
+      !existsSync(path.join(wired, 'lore', 'profiles', 'lock.json')) &&
+      hiredAgain.code === 0 &&
+      /hires web@1\.0\.0 already/.test(hiredAgain.out),
+    hiredByCommand.out + hiredAgain.out,
+  );
   const hired = launcher('profile', 'resolve');
   check(
     'lore profile resolve: a project profile staffing the catalog resolves cleanly; git status stays empty',

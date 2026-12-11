@@ -422,3 +422,60 @@ One PR per slice, tested as the profile slices were. The release is 0.5.0.
 >   The CLI e2e covers `mode`, a shortcut made in a scratch folder
 >   (`LORE_SHORTCUT_DIR`), and uninstall removing it. The question at a
 >   terminal isn't covered by a test, since it needs a real TTY.
+
+> **Slice 5, fewer steps (2026-12-11).** `lore profile hire`, the
+> placeholder audit, collapsed warnings, and approving several units on
+> one page, then 0.5.0 in `package.json`. Beyond the plan, or different
+> from it:
+>
+> - **`lore profile hire <profile>…`** is the same plan change as `lore
+>   init --profiles`, with the same checks (`pickProfiles`, `hireText`).
+>   It needs `lore/`, adds `lore/policies/profiles.md` the first time as a
+>   draft does, and activates nothing. Init's own hint still says `lore
+>   init --profiles`, since it pairs with `--core-only`. The Staffing
+>   step's "Also matches" line offers `lore profile hire` with the first
+>   match. The HUD's "Nothing is hired" panel no longer says `game` in
+>   every repository, which 0.4.0 did. It offers a hire command only for
+>   a profile this repository's files match, with what was seen, as
+>   init's Staffing step finds them. Otherwise it offers the probe and
+>   `lore profile list`.
+> - **Placeholders.** Where LORE knows the value, it fills it in:
+>   - the next version is `--version 1.1.0`;
+>   - the item to settle is the first pending must, and the review role
+>     is the item's own reviewer;
+>   - `lore profile show` names a real unit, and `lore profile hire` names
+>     the first recommendation.
+>
+>   Where it can't know the value, the placeholder is a capitalized word,
+>   which PowerShell can't read as a redirect: `YOUR-ID`, `REVIEWER-ID`,
+>   `TASK-ID`, `GLOBS`, `PROFILE-ID`, `"WHERE IT SHOWS"`. The `usage:`
+>   lines keep `<…>`, since they describe the grammar, not a command to
+>   paste.
+> - **Collapsed warnings: sources only.** These were the only warnings
+>   that repeat within one unit. Several undated pages written here become
+>   one line naming each. Several files the catalog cites that aren't here
+>   become one line with their paths (LORE's own `qa` and `designer` cite
+>   two policies each). Errors stay one line each, since each needs its
+>   own fix.
+> - **Several units on one page.** When two or more units are ready, the
+>   Staff panel's Units section opens with one form:
+>   - each unit has its own typed id (D1) and an Open button to read it
+>     first;
+>   - a wrong id holds the button, so it approves exactly what was typed
+>     or nothing;
+>   - the button approves the filled ones in turn through `POST
+>     /staff/approve`, so each is its own act in the ledger and in the
+>     terminal's list.
+>
+>   No new server route was needed.
+> - **Tests:**
+>   - unit tests for hire: refusals before writing, already hired, the
+>     policy added once, and no lock;
+>   - unit tests for the collapsed lines;
+>   - the CLI e2e's first hire now runs `lore profile hire`.
+>
+>   A paired owner HUD on the Litria scratch clone showed the form. It
+>   held on a wrong id, then approved two units: two ledger entries, `via:
+>   hud`.
+> - **Left for the owner:** the manual end-to-end run from chat on a real
+>   repository, and 0.5.0 through the staged flow.

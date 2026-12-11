@@ -109,7 +109,7 @@ function refuse(lines: string[], what: string, command: string, hud?: 'approve' 
     '',
     `${what} changes what this project's agents work under, so only the owner can do it, at a terminal${hud ? ' or in the owner HUD' : ''}. This shell has no terminal (an agent's shell never does), so LORE didn't.`,
     `Owner: run \`${command}\` in your own terminal.${hud ? ` Or run \`lore hud --owner\` there, and ${hud} in the browser tab it opens.` : ''}`,
-    ...(hud ? [`Agent: \`${command} --ask --by <your id>\` brings it to the owner HUD as a request, and \`--wait\` waits for the answer.`] : []),
+    ...(hud ? [`Agent: \`${command} --ask --by YOUR-ID\` brings it to the owner HUD as a request, and \`--wait\` waits for the answer.`] : []),
   );
   return { lines, ok: false };
 }
@@ -293,7 +293,7 @@ export function blockedApproval(set: RepoUnits, ledger: Ledger, unit: Unit): str
   if (sources.length) return `${sources[0].message}: \`lore profile validate ${unit.ref}\``;
   const last = reviewsOf(ledger, unit.digest).at(-1);
   if (!last) {
-    return `was written or adapted here, so it needs an independent review of these files first: \`lore profile review ${unit.ref} --verdict pass\` by an agent other than its author (\`--by <its id>\`), or by the owner at a terminal (\`--by owner\`) (D2)`;
+    return `was written or adapted here, so it needs an independent review of these files first: \`lore profile review ${unit.ref} --verdict pass\` by an agent other than its author (\`--by REVIEWER-ID\`), or by the owner at a terminal (\`--by owner\`) (D2)`;
   }
   if (last.verdict === 'changes') return `its last review (${last.by}, ${last.at.slice(0, 10)}) asked for changes${last.note ? `: ${last.note}` : ''}`;
   return null;

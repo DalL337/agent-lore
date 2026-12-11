@@ -180,7 +180,7 @@ test('the Staff panel shows a staff proposal, and any tab records the owner’s 
     assert.equal((await call('POST', '/api/probe/choose', { body: { id: 'payments', choice: 'hire' }, origin: 'http://evil.test' })).status, 403);
     const chose = await call('POST', '/api/probe/choose', { body: { id: 'payments', choice: 'hire' } });
     assert.equal(chose.status, 200);
-    assert.deepEqual(chose.json().lines, ['Payments: hire.', 'Every professional has a choice: `lore probe apply --by <you>` turns them into cards on the board.']);
+    assert.deepEqual(chose.json().lines, ['Payments: hire.', 'Every professional has a choice: `lore probe apply --by YOUR-ID` turns them into cards on the board.']);
     view = (await call('GET', '/api/staff')).json() as StaffView;
     assert.equal(view.proposal?.choices.payments.choice, 'hire');
     assert.equal(view.proposal?.choices.payments.by, 'hud');

@@ -179,7 +179,7 @@ export function recordProposal(dataDir: string, root: string, raw: unknown, by: 
       `Recorded the proposal (${path.basename(file)}): ${value.professionals.length} professional${value.professionals.length === 1 ? '' : 's'} for ${value.kind.name}.`,
       ...describeProposal(proposal).slice(1),
       '',
-      "Next: the owner chooses for each, in the HUD's Staff panel, or tells you and you record it: `lore probe choose <id> hire|rules|later --by <you>`.",
+      "Next: the owner chooses for each, in the HUD's Staff panel, or tells you and you record it: `lore probe choose ID hire|rules|later --by YOUR-ID`, with the id it names.",
     ],
   };
 }
@@ -206,7 +206,7 @@ function choose(dataDir: string, id: string, choice: string, by: string, now: Da
     ok: true,
     lines: [
       `${p.title}: ${SAY_CHOICE[choice as Choice]}.`,
-      left ? `${left} still to choose.` : 'Every professional has a choice: `lore probe apply --by <you>` turns them into cards on the board.',
+      left ? `${left} still to choose.` : 'Every professional has a choice: `lore probe apply --by YOUR-ID` turns them into cards on the board.',
     ],
   };
 }
@@ -271,7 +271,7 @@ export async function applyProposal(dataDir: string, board: BoardStore, by: stri
         `The owner chose this staff from the proposal of ${p.at.slice(0, 10)} (${p.kind.name}):`,
         ...hired.map(staffLine),
         '',
-        `Draft it with \`lore profile new <id> --profile --by <you>\`, an id for this kind of work that no catalog profile has, and staff it with each of these once it exists (lore/policies/profiles.md §3). Start when the owner asks. It applies to nothing until the owner approves and activates it.`,
+        `Draft it with \`lore profile new PROFILE-ID --profile --by YOUR-ID\`, an id for this kind of work that no catalog profile has, and staff it with each of these once it exists (lore/policies/profiles.md §3). Start when the owner asks. It applies to nothing until the owner approves and activates it.`,
       ].join('\n'),
     );
     for (const x of hired) covered.add(x.id);
@@ -283,7 +283,7 @@ export async function applyProposal(dataDir: string, board: BoardStore, by: stri
       covered.add(x.id);
       continue;
     }
-    const command = x.from === 'base' ? `lore profile new ${x.ref!.split('@')[0]}/${x.id} --extends ${x.ref} --by <you>` : `lore profile new ${x.id} --by <you>`;
+    const command = x.from === 'base' ? `lore profile new ${x.ref!.split('@')[0]}/${x.id} --extends ${x.ref} --by YOUR-ID` : `lore profile new ${x.id} --by YOUR-ID`;
     await add(
       x.id,
       `${x.from === 'base' ? 'Specialize' : 'Write'} the ${x.title} professional`,

@@ -146,7 +146,7 @@ test('the owner approves and activates: the catalog units are copied in, and the
   const block = staffBlock(status);
   assert.match(block, /^## Hired staff\n/);
   assert.match(block, /- \*\*qa\*\* \(shop@1\.0\.0\): tester@1\.0\.0 · paths src\/\*\* · kinds work\n/);
-  assert.match(block, /`lore task open <id> --paths <globs> \[--kind <kind>\] --by <your agent id>`/);
+  assert.match(block, /`lore task open TASK-ID --paths GLOBS \[--kind KIND\] --by YOUR-ID`/);
 
   assert.match(text((await activate(act(root, catalog, owner()))).lines), /Already active/);
   assert.equal(describeStatus(load(root, catalog)).ok, true);
@@ -157,7 +157,7 @@ test("a unit written here needs an independent review before approval; one ident
   const blocked = await approve(act(root, catalog, owner()), ['tester/web@1.0.0']);
   assert.equal(blocked.ok, false);
   assert.match(text(blocked.lines), /needs an independent review of these files first/);
-  assert.match(text(blocked.lines), /by an agent other than its author \(`--by <its id>`\), or by the owner at a terminal \(`--by owner`\)/, 'the owner can review too (D2)');
+  assert.match(text(blocked.lines), /by an agent other than its author \(`--by REVIEWER-ID`\), or by the owner at a terminal \(`--by owner`\)/, 'the owner can review too (D2)');
 
   // Its author can't review it (D2): the ledger knows who drafted it.
   const set = load(root, catalog);

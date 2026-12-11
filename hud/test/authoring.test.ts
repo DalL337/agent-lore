@@ -132,7 +132,7 @@ test('a task’s built-in checks: LORE runs them, records what they found, and r
   const { root, act } = await studio();
   const opened = await open(act(), { id: 'flow', paths: 'docs/**', by: 'claude-code' });
   assert.equal(opened.ok, true, text(opened.lines));
-  assert.match(text(opened.lines), /LORE runs the built-in checks: `lore task check flow --by <you>`/);
+  assert.match(text(opened.lines), /LORE runs the built-in checks: `lore task check flow --by YOUR-ID`/);
   const file = path.join(root, '.lore', 'tasks', 'flow.json');
   let r = readTask(file).record!;
   assert.deepEqual(
@@ -143,7 +143,7 @@ test('a task’s built-in checks: LORE runs them, records what they found, and r
 
   const byHand = await setStatus(act(), 'flow', 'writer:flow', 'satisfied', { by: 'claude-code', evidence: 'I looked' });
   assert.equal(byHand.ok, false);
-  assert.match(text(byHand.lines), /which LORE runs: `lore task check flow --by <you>`/);
+  assert.match(text(byHand.lines), /which LORE runs: `lore task check flow --by YOUR-ID`/);
 
   const first = await check(act(), 'flow', { by: 'claude-code' });
   assert.equal(first.ok, false, 'a failed check fails the command');
@@ -197,7 +197,7 @@ test('lore profile new drafts a unit that validates, and records its author, who
   // An id LORE's catalog ships is refined from its version, not drafted again.
   const shipped = await newUnit(act(), 'qa/playtest', { by: 'claude-code', extends: 'qa' });
   assert.equal(shipped.ok, false);
-  assert.match(text(shipped.lines), /^qa\/playtest exists \(1\.0\.0 in LORE's catalog\)\. A new version starts from one: `lore profile new qa\/playtest --from qa\/playtest@1\.0\.0 --version <x\.y\.z> --by <you>`\.$/m);
+  assert.match(text(shipped.lines), /^qa\/playtest exists \(1\.0\.0 in LORE's catalog\)\. A new version starts from one: `lore profile new qa\/playtest --from qa\/playtest@1\.0\.0 --version 1\.1\.0 --by YOUR-ID`\.$/m);
 
   const made = await newUnit(act(), 'qa/load', { by: 'claude-code', extends: 'qa' });
   assert.equal(made.ok, true, text(made.lines));
@@ -223,7 +223,7 @@ test('lore profile new drafts a unit that validates, and records its author, who
   assert.equal(own.ok, false);
   assert.match(text(own.lines), /claude-code drafted it, so its review has to come from someone else/);
 
-  assert.match(text((await newUnit(act(), 'qa/load', { by: 'claude-code' })).lines), /qa\/load exists \(1\.0\.0\)\. A new version starts from one: `lore profile new qa\/load --from qa\/load@1\.0\.0 --version <x\.y\.z>/);
+  assert.match(text((await newUnit(act(), 'qa/load', { by: 'claude-code' })).lines), /qa\/load exists \(1\.0\.0\)\. A new version starts from one: `lore profile new qa\/load --from qa\/load@1\.0\.0 --version 1\.1\.0 --by YOUR-ID/);
   assert.match(text((await newUnit(act(), 'qa/load', { by: 'codex', from: 'qa/load@1.0.0', version: '1.0.0' })).lines), /1\.0\.0 isn't later than 1\.0\.0/);
   const next = await newUnit(act(), 'qa/load', { by: 'codex', from: 'qa/load@1.0.0', version: '1.1.0' });
   assert.equal(next.ok, true, text(next.lines));
@@ -288,10 +288,18 @@ test('sources: a file here or an error, an edition for what was read online, no 
   assert.match(lines, /sources\[3\]\.retrieved: source "later" says it was read on 2099-01-01, which hasn't come yet/);
   assert.doesNotMatch(lines, /source "here"/);
   // LORE's catalog cites its own policies, which this repository doesn't have: a warning, not a failure.
-  assert.match(lines, /✓ qa@1\.0\.0[\s\S]*! sources\[0\]: source "verification" names lore\/policies\/verification\.md, which isn't in this repository/);
+  assert.match(lines, /✓ qa@1\.0\.0 .*\n {6}! sources: 2 sources name files that aren't in this repository: lore\/policies\/verification\.md, lore\/policies\/adversarial-check\.md\. A source nobody can open/);
   // An undated page in LORE's catalog is nothing this project can act on: LORE's own tests hold the catalog to disclosing it.
   assert.match(lines, /✓ game@1\.0\.0/);
   assert.doesNotMatch(lines, /source "ldb-[a-z]+" doesn't say which version/);
+
+  // Several undated pages are one line with a count, as the catalog's missing files are above.
+  const pages = ['a', 'b', 'c'].map((id) => ({ id, title: `Page ${id}`, url: `https://example.org/${id}`, retrieved: '2026-12-01' }));
+  const writer: Json = { ...tester, id: 'writer', title: 'Writer', requirements: [req('writer:a', 'evidence', { basis: 'established-practice', sources: ['a', 'b', 'c'] })], sources: pages };
+  const many = await units({ 'lore/profiles/writer/1.0.0': { manifest: writer } });
+  const manyLines = text(validateHere(load(many, CATALOG), undefined, new Date(Date.UTC(2026, 11, 9))).lines);
+  assert.match(manyLines, /^ {6}! sources: 3 sources \("a", "b", "c"\) don't say which version they are or when they were published: name the edition/m);
+  assert.doesNotMatch(manyLines, /source "a" doesn't say/);
 
   // A unit written here with a source that isn't here can't pass a review, or be approved.
   const reviewed = await review({ set: load(root, CATALOG), gate: agent, now }, 'tester@1.0.0', { by: 'codex', verdict: 'pass' });

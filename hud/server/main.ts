@@ -34,7 +34,7 @@ export { createOwnerDesk, type OwnerDesk, type OwnerEvents } from './owner.ts';
 export { AGENT_IDS, AGENT_NAMES, agentLaunch, detectAgents, handoffPrompt, isAgentId, onPath } from './agents.ts';
 export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
 export { describeList, describeResolution, describeUnit, describeValidation } from './profiles/describe.ts';
-export { barebonesHires, newUnit as newProfileUnit, validateHere } from './profiles/authoring.ts';
+export { barebonesHires, hire as hireProfiles, newUnit as newProfileUnit, validateHere } from './profiles/authoring.ts';
 export { readProject } from './profiles/project.ts';
 export { resolve as resolveProfiles } from './profiles/resolve.ts';
 export { activate, approve, awaitingOwner, describeStatus, remove as removeProfile, review, rollback, suspend, unsuspend, upgrade } from './profiles/lifecycle.ts';
@@ -317,7 +317,7 @@ function staffLines(config: HudConfig, cli: string): string[] {
     const roles = lock.roles.slice(0, MAX_ROLES).map((r) => `${r.role} (${r.professional})`);
     const more = lock.roles.length > MAX_ROLES ? ` · +${lock.roles.length - MAX_ROLES}` : '';
     out.push(
-      `Staff (lore/profiles/lock.json, activated ${lock.activated.slice(0, 10)}): ${roles.join(' · ')}${more}. Before working in a role's scope, open a task: \`${cli} task open <id> --paths <globs> --by <your id>\` lists what applies.`,
+      `Staff (lore/profiles/lock.json, activated ${lock.activated.slice(0, 10)}): ${roles.join(' · ')}${more}. Before working in a role's scope, open a task: \`${cli} task open TASK-ID --paths GLOBS --by YOUR-ID\` lists what applies.`,
     );
     const open = openTasks(tasksDirOf(config));
     if (open.length) {
@@ -344,7 +344,7 @@ function staffLines(config: HudConfig, cli: string): string[] {
     const left = unchosen(proposed);
     const hires = proposed.professionals.filter((x) => proposed.choices[x.id]?.choice === 'hire').length;
     if (left) out.push(`Proposed staff (${clip(proposed.kind.name, 60)}): ${left} of ${proposed.professionals.length} still to choose. The owner chooses in the HUD's Staff panel, or tells you and you record it (\`${cli} probe show\`).`);
-    else if (hires && !proposed.applied) out.push(`Proposed staff: the owner chose ${hires} to hire. \`${cli} probe apply --by <your id>\` adds their cards to the board.`);
+    else if (hires && !proposed.applied) out.push(`Proposed staff: the owner chose ${hires} to hire. \`${cli} probe apply --by YOUR-ID\` adds their cards to the board.`);
   }
   const acts = ownerActs(status.ledger, new Date());
   if (acts.length) out.push(`Owner acts in the ledger, last 14 days: ${acts.slice(0, MAX_ACTS).join(' · ')}${acts.length > MAX_ACTS ? ` · +${acts.length - MAX_ACTS}` : ''}`);
