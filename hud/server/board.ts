@@ -31,6 +31,10 @@ export const DEFAULT_COLUMNS: Board['columns'] = [
 
 const LEDS = new Set(['empty', 'blue', 'pulse', 'amber', 'red', 'green']);
 
+/** An area key, as cards name it: short and readable. */
+const AREA_KEY = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const MAX_AREA_TEXT = 160;
+
 export const emptyBoard = (): Board => ({ version: 1, columns: structuredClone(DEFAULT_COLUMNS), cards: [], areas: {}, journals: {} });
 
 export function validate(raw: unknown): Board {
@@ -195,6 +199,29 @@ export function createBoardStore(boardPath: string, options: BoardOptions = {}) 
       return mutate((board) => {
         const card = findCard(board, id);
         board.cards.splice(board.cards.indexOf(card), 1);
+      });
+    },
+
+    /**
+     * Add an area or change its description; `null` takes away one that no
+     * card names, so a card never points at an area that's gone.
+     */
+    setArea(key: string, description: string | null) {
+      if (!AREA_KEY.test(key)) return Promise.reject(new BoardError(`"${key.slice(0, 40)}" isn't an area key: lowercase letters, digits and hyphens, up to 32`));
+      const text = description?.trim() ?? null;
+      if (description !== null && (!text || /[\r\n]/.test(text) || text.length > MAX_AREA_TEXT)) {
+        return Promise.reject(new BoardError(`area "${key}" needs a one-line description, up to ${MAX_AREA_TEXT} characters`));
+      }
+      return mutate((board) => {
+        board.areas ??= {};
+        if (text) {
+          board.areas[key] = text;
+          return;
+        }
+        if (!(key in board.areas)) throw new BoardError(`no area "${key}"`, 404);
+        const naming = board.cards.filter((c) => c.area?.includes(key)).map((c) => c.id);
+        if (naming.length) throw new BoardError(`cards still name area "${key}": ${naming.slice(0, 5).join(', ')}${naming.length > 5 ? `, +${naming.length - 5}` : ''}`, 409);
+        delete board.areas[key];
       });
     },
 

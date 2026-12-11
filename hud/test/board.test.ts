@@ -21,6 +21,24 @@ test('a missing board is created with the default columns and roles on first rea
   assert.ok(JSON.parse(await readFile(boardFile(dir), 'utf8')).version === 1);
 });
 
+test('areas: added and described, refused when the key or text is wrong, and taken away only when no card names them', async () => {
+  const store = createBoardStore(boardFile(await emptyRepo()));
+  let board = await store.setArea('combat', '  Weapons, damage and armor, enemies (M1)  ');
+  assert.deepEqual(board.areas, { combat: 'Weapons, damage and armor, enemies (M1)' });
+  board = await store.setArea('combat', 'Weapons and enemies');
+  assert.deepEqual(board.areas, { combat: 'Weapons and enemies' }, 'the same key changes its description');
+  await assert.rejects(store.setArea('Combat Systems', 'x'), /isn't an area key/);
+  await assert.rejects(store.setArea('world', ''), /needs a one-line description/);
+  await assert.rejects(store.setArea('world', 'one\ntwo'), /needs a one-line description/);
+  await assert.rejects(store.setArea('world', 'x'.repeat(161)), /up to 160 characters/);
+  await store.upsert({ id: 'block', title: 'Block states', area: ['combat'] });
+  await assert.rejects(store.setArea('combat', null), (err: Error & { status?: number }) => err.status === 409 && /cards still name area "combat": block/.test(err.message));
+  await assert.rejects(store.setArea('world', null), (err: Error & { status?: number }) => err.status === 404);
+  await store.remove('block');
+  board = await store.setArea('combat', null);
+  assert.deepEqual(board.areas, {});
+});
+
 test('upsert creates, merges, and null clears a field', async () => {
   const store = createBoardStore(boardFile(await emptyRepo()));
   let board = await store.upsert({ title: '  Write the docs  ', column: 'next', notes: 'draft', area: ['ops'] });

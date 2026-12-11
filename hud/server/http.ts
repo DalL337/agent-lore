@@ -236,6 +236,10 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
         const b = await readJson(req);
         return send(res, 200, await ctx.board.upsert((b.card ?? {}) as CardPatch));
       }
+      case 'POST /board/area': {
+        const b = await readJson(req);
+        return send(res, 200, await ctx.board.setArea(String(b.key ?? ''), b.description === null ? null : String(b.description ?? '')));
+      }
       case 'POST /board/delete': {
         const b = await readJson(req);
         return send(res, 200, await ctx.board.remove(String(b.id)));
