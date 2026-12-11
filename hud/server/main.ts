@@ -80,9 +80,21 @@ export function staffless(set: RepoUnits): boolean {
   return !hired.length && !lockStatus(set.root, set.labels.project).file.lock;
 }
 
-/** `lore probe apply`: the owner's hires become cards on the repository's board. */
-export function applyProbe(config: HudConfig, by: string | undefined) {
-  return applyProposal(config.dataDir, boardStore(config), by);
+/**
+ * `lore probe apply`: the owner's hires become cards on the repository's
+ * board, in an area of it (`--area`) and linked to the journal the reading
+ * was recorded in (`--journal`), as the agent's other cards are.
+ */
+export async function applyProbe(config: HudConfig, by: string | undefined, options: { area?: string; journal?: string } = {}) {
+  let journal: string | undefined;
+  if (options.journal !== undefined) {
+    // A name in the journals folder, as cards link journals; a path to it works too.
+    journal = path.basename(options.journal);
+    if (!/^[^\\/]+\.md$/.test(journal) || !existsSync(path.join(config.journalsDir, journal))) {
+      return { ok: false, lines: [`--journal ${options.journal}: no such journal in ${path.relative(config.mainRoot, config.journalsDir) || config.journalsDir}/.`] };
+    }
+  }
+  return applyProposal(config.dataDir, boardStore(config), by, new Date(), { area: options.area, journal });
 }
 
 const boardStore = (config: HudConfig) => createBoardStore(config.boardPath, { doneRefusal: (id) => doneRefusal(tasksDirOf(config), id) });

@@ -241,7 +241,14 @@ const PROFILE_CARD = ':profile';
  * catalog hired later gets a card to add it to the profile. A card already
  * made stays; the owner removes it from the board on changing their mind.
  */
-export async function applyProposal(dataDir: string, board: BoardStore, by: string | undefined, now = new Date()): Promise<Outcome> {
+/** Where `lore probe apply`'s cards go: an area on the board, and the journal the reading was recorded in. */
+export interface ApplyOptions {
+  area?: string;
+  /** A file name in the journals folder, checked by the caller. */
+  journal?: string;
+}
+
+export async function applyProposal(dataDir: string, board: BoardStore, by: string | undefined, now = new Date(), options: ApplyOptions = {}): Promise<Outcome> {
   const problem = byProblem(by);
   if (problem) return { ok: false, lines: [problem] };
   const latest = latestProposal(dataDir);
@@ -254,11 +261,17 @@ export async function applyProposal(dataDir: string, board: BoardStore, by: stri
   }
   const cards = { ...(p.applied?.cards ?? {}) };
   const covered = new Set(p.applied?.hired ?? []);
-  const column = columnWithRole(await board.read(), 'intake')?.id;
+  const current = await board.read();
+  if (options.area !== undefined && !(options.area in (current.areas ?? {}))) {
+    const known = Object.keys(current.areas ?? {});
+    return { ok: false, lines: [`--area ${options.area}: the board has no such area${known.length ? ` (it has ${known.join(', ')})` : ''}. Add it first: lore/policies/board.md §2.`] };
+  }
+  const column = columnWithRole(current, 'intake')?.id;
+  const placed = { ...(options.area ? { area: [options.area] } : {}), ...(options.journal ? { links: { journals: [options.journal] } } : {}) };
   const made: string[] = [];
   const add = async (key: string, title: string, notes: string) => {
     cards[key] = randomUUID();
-    await board.upsert({ id: cards[key], title, column, notes });
+    await board.upsert({ id: cards[key], title, column, notes, ...placed });
     made.push(title);
   };
   const profileName = "this repository's profile";

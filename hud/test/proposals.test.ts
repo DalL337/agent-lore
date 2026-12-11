@@ -194,6 +194,26 @@ test('applying turns the hires into cards on the board, once; a later hire adds 
   assert.equal(JSON.parse(readFileSync(latestProposal(data)!.file, 'utf8')).applied.cards[':profile'], draft.id);
 });
 
+test("applying into an area the board has, linked to the reading's journal; an area the board lacks is refused before any card", async () => {
+  const { root, data } = await repo();
+  const board = createBoardStore(path.join(data, 'board.json'));
+  recordProposal(data, root, proposal(), 'claude-a', T0);
+  chooseInHud(data, 'language-tooling', 'hire');
+  const refused = await applyProposal(data, board, 'claude-a', later(5), { area: 'staffing' });
+  assert.deepEqual(refused.lines, ['--area staffing: the board has no such area. Add it first: lore/policies/board.md §2.']);
+  assert.equal((await board.read()).cards.length, 0);
+
+  await board.setArea('staffing', 'Who works here, and under which rules');
+  const out = await applyProposal(data, board, 'claude-a', later(10), { area: 'staffing', journal: '2026-12-11-probe-staffing.md' });
+  assert.equal(out.ok, true, out.lines.join('\n'));
+  const cards = (await board.read()).cards;
+  assert.equal(cards.length, 2);
+  for (const c of cards) {
+    assert.deepEqual(c.area, ['staffing'], c.title);
+    assert.deepEqual(c.links, { journals: ['2026-12-11-probe-staffing.md'] }, c.title);
+  }
+});
+
 test('a catalog professional hired after the profile card exists gets a card to add it to the profile', async () => {
   const { root, data } = await repo();
   const board = createBoardStore(path.join(data, 'board.json'));
