@@ -20,6 +20,8 @@
 //   lore task       rescope <id> [--paths …] [--kind <k>|--no-kind] [--add <roles>] [--drop <roles>] --by <agent-id>|owner
 //   lore task       conflict <id> <a> <b> --note <text> --by <agent-id>|conflict <id> --settle <n> --note <text> --by owner
 //   lore task       close <id> --by <agent-id>|migrate <id> --by <agent-id>
+//   lore mode       [chat|commands]
+//   lore shortcut   [desktop|start|menu|remove]
 //   lore probe      [--repo <path>] [--json]   (no install needed; writes nothing)
 //   lore probe      propose --by <agent-id> [--file <json>]|show [--json]|choose <id> hire|rules|later --by <agent-id>|apply --by <agent-id>
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
@@ -563,6 +565,7 @@ async function install(sync) {
     console.log(`Next: adapt lore/LORE.md and lore/policies/ to this repository (then \`lore sync\`); \`${hudLauncher}\` opens the board.`);
   }
   if (!sync && !dryRun && planned.hire.length) await ownerStaffing(server, planned.main, planned.hire);
+  if (!sync && !dryRun) await offerShortcut(server, planned.main);
   if (!sync && !dryRun) {
     if (changed && !flag('--no-open') && !process.env.CI) await openHud(server, planned.main);
     await handOff(server, planned.main, here);
@@ -623,7 +626,8 @@ async function handOff(server, main, here) {
   } catch {
     // lore/profiles/ doesn't read: `lore check` says why, and the hand-off goes on without the probe.
   }
-  const prompt = server.handoffPrompt(agent, here === main ? 'node .lore/lore.mjs' : `node ${slashed(main)}/.lore/lore.mjs`, server.barebonesHires(main), probe);
+  const mode = settingsOf(main).mode !== 'chat' && settingsOf(main).mode !== 'commands';
+  const prompt = server.handoffPrompt(agent, here === main ? 'node .lore/lore.mjs' : `node ${slashed(main)}/.lore/lore.mjs`, server.barebonesHires(main), { probe, mode });
   const launch = server.agentLaunch(agent, prompt);
   if ('file' in launch && process.stdin.isTTY && process.stdout.isTTY) {
     if (flag('--yes') || (await confirm(`? Open ${name} now to fill the board with you? (Y/n) `))) {
@@ -635,6 +639,110 @@ async function handOff(server, main, here) {
   }
   const why = 'reason' in launch ? ` (${launch.reason}, so LORE can't start it for you)` : '';
   console.log(`\nTo fill the board, start ${name} in this folder${why} and give it this prompt:\n\n  ${prompt}\n`);
+}
+
+/**
+ * `lore mode [chat|commands]`: how the owner works with LORE
+ * (docs/plans/chat-and-probe.md, part 4). The session brief tells the agent:
+ * in chat, the agent runs LORE's commands and explains them; with commands,
+ * it gives the owner each command in full. Not an owner-gated setting: the
+ * agent records what the owner says, and changes it whenever they ask.
+ */
+async function mode() {
+  const server = await loadServer();
+  const config = configOf(server);
+  const [value, ...rest] = positionals;
+  if (rest.length || (value !== undefined && value !== 'chat' && value !== 'commands')) fail('usage: lore mode [chat|commands]');
+  if (!existsSync(path.join(config.mainRoot, '.lore'))) fail(`LORE isn't installed in ${config.repoName}: \`lore init\` first.`);
+  if (value === undefined) {
+    console.log(
+      config.mode === 'chat'
+        ? 'In chat: the agent runs LORE\'s commands and explains them, and brings decisions to the owner HUD as requests.'
+        : config.mode === 'commands'
+          ? "With commands: the agent gives the owner each of LORE's commands in full."
+          : "Not recorded yet. `lore mode chat`: the agent runs LORE's commands and explains them. `lore mode commands`: the owner runs them.",
+    );
+    return;
+  }
+  try {
+    server.writeSetting(config.mainRoot, 'mode', value);
+  } catch (err) {
+    fail(err.message);
+  }
+  console.log(
+    value === 'chat'
+      ? "Recorded: the owner works in chat. Agents run LORE's commands and explain them, and bring decisions to the owner HUD as requests."
+      : "Recorded: the owner runs LORE's commands. Agents give each one in full.",
+  );
+}
+
+/**
+ * `lore shortcut [<place>|remove]`: a shortcut that opens the owner HUD in a
+ * terminal (docs/plans/chat-and-probe.md, part 3). Made only when the owner
+ * says yes: here, or when `lore init` or `lore update` asks at a terminal.
+ */
+async function shortcut() {
+  const server = await loadServer();
+  const config = configOf(server);
+  const main = config.mainRoot;
+  const [place, ...rest] = positionals;
+  const places = server.placesFor();
+  if (rest.length || (place !== undefined && place !== 'remove' && !places.includes(place))) {
+    fail(places.length ? `usage: lore shortcut [${places.join('|')}|remove]` : "LORE doesn't make shortcuts on this system: `lore hud --owner` in a terminal opens the owner HUD.");
+  }
+  const recorded = settingsOf(main).shortcut;
+  const file = recorded && typeof recorded === 'object' && typeof recorded.file === 'string' ? recorded.file : null;
+  if (place === undefined) {
+    if (file && existsSync(file)) console.log(`Shortcut: ${file} (opens the owner HUD in a terminal). \`lore shortcut remove\` deletes it.`);
+    else console.log(`No shortcut${recorded === false ? ' (the owner said no)' : ''}. ${places.length ? `\`lore shortcut ${places[0]}\` makes one ${server.SAY_PLACE[places[0]]} that opens the owner HUD in a terminal${places.length > 1 ? `; ${places.slice(1).map((p) => `\`${p}\` ${server.SAY_PLACE[p]}`).join(', ')}` : ''}.` : ''}`);
+    return;
+  }
+  if (place === 'remove') {
+    const removed = file ? server.removeShortcut(file) : false;
+    server.writeSetting(main, 'shortcut', false);
+    console.log(removed ? `Removed ${file}.` : 'No shortcut of LORE\'s to remove.');
+    return;
+  }
+  makeOwnerShortcut(server, main, place);
+}
+
+/** Make the owner HUD's shortcut in `place`, replacing one LORE made before, and record it. */
+function makeOwnerShortcut(server, main, place) {
+  const recorded = settingsOf(main).shortcut;
+  const made = server.makeShortcut({ platform: process.platform, repo: main, name: nameOf(server, main), node: process.execPath }, place);
+  for (const line of made.lines) console.log(line);
+  if (!made.ok) process.exit(1);
+  if (recorded?.file && path.resolve(recorded.file) !== path.resolve(made.file)) server.removeShortcut(recorded.file);
+  server.writeSetting(main, 'shortcut', { place, file: made.file });
+  console.log('A double-click opens a terminal running the owner HUD. `lore shortcut remove` deletes it; `lore uninstall` does too.');
+}
+
+/**
+ * At a terminal, once: ask whether to make the owner HUD's shortcut
+ * (Q4: never without the owner's yes). No is the default, and is
+ * remembered, so it isn't asked again.
+ */
+async function offerShortcut(server, main) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || flag('--yes') || flag('--dry-run') || process.env.CI) return;
+  if (!existsSync(path.join(main, '.lore', 'lore.mjs')) || settingsOf(main).shortcut !== undefined) return;
+  const places = server.placesFor();
+  if (!places.length) return;
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  let answer;
+  try {
+    const menu = ['no', ...places.map((p) => server.SAY_PLACE[p])].map((label, i) => `[${i + 1}] ${label}`).join('  ');
+    answer = (await rl.question(`? A shortcut that opens the owner HUD in a terminal, for approving and answering requests without typing a command: ${menu}  (Enter: 1) `)).trim();
+  } finally {
+    rl.close();
+  }
+  const n = Number(answer || '1');
+  if (!Number.isInteger(n) || n < 2 || n > places.length + 1) {
+    server.writeSetting(main, 'shortcut', false);
+    console.log(`No shortcut. \`lore shortcut ${places[0]}\` makes one later.`);
+    return;
+  }
+  makeOwnerShortcut(server, main, places[n - 2]);
 }
 
 async function check() {
@@ -1117,6 +1225,7 @@ async function update() {
   console.log(changed ? (flag('--dry-run') ? 'Run it again without --dry-run to make these changes.' : 'Updated.') : 'Everything LORE generates is current.');
   const offer = probeOffer(server, planned.main);
   if (offer) console.log(offer);
+  if (!flag('--dry-run')) await offerShortcut(server, planned.main);
 }
 
 /**
@@ -1166,6 +1275,12 @@ async function uninstall() {
     if (stopped) console.log(`  ✓ HUD stopped (was ${stopped.url})`);
   }
   const settings = settingsOf(main);
+  // The owner HUD's shortcut is outside the repository: LORE made it, so LORE removes it.
+  const shortcutFile = settings.shortcut && typeof settings.shortcut.file === 'string' ? settings.shortcut.file : null;
+  if (shortcutFile && server.isLoreShortcut(shortcutFile) && existsSync(shortcutFile)) {
+    if (dryRun) console.log(`  would remove the owner HUD's shortcut: ${shortcutFile}`);
+    else if (server.removeShortcut(shortcutFile)) console.log(`  ✓ removed the owner HUD's shortcut: ${shortcutFile}`);
+  }
   const memory = settings.memory?.claude;
   const codex = Array.isArray(settings.agents) && settings.agents.includes('codex');
   let plans;
@@ -1198,6 +1313,8 @@ const USAGE = `lore ${version}
   lore uninstall  remove what init added; keeps your adapted lore/ and board unless --all (journals always stay)
   lore connect    wire an agent: lore connect claude · lore connect codex (alone: which are wired)
   lore memory     lore memory seed <dir>: shape Claude Code's memory folder as LORE's hub (check: verify it)
+  lore mode       how the owner works: chat (agents run LORE's commands and explain) or commands (the owner runs them); alone: which
+  lore shortcut   a shortcut that opens the owner HUD in a terminal: desktop, start (Windows), menu (Linux) · remove; alone: where it is
   lore profile    the profiles and professionals here and in LORE's catalog: list · show <id> · validate (exit 1 on an error)
                   · resolve [--json]: what lore/profiles/project.json hires adds up to (exit 1 unless it resolves cleanly)
                   · status: the lock, its roles, drift, and what waits for the owner
@@ -1272,6 +1389,10 @@ if (command === 'init' || command === 'sync') {
   await (flag('--owner') ? ownerHud() : flag('--foreground') ? foreground() : background());
 } else if (command === 'probe') {
   await probe();
+} else if (command === 'mode') {
+  await mode();
+} else if (command === 'shortcut') {
+  await shortcut();
 } else if (command === 'brief') {
   const { brief } = await loadServer();
   // A brief must never block a session: report and exit 0.

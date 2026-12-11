@@ -103,7 +103,7 @@ test('the hand-off prompt: Claude seeds its memory first, Codex starts at the bo
 });
 
 test('the hand-off offers the probe when nothing is hired, before the board, and runs it only if the owner says so', () => {
-  const probe = handoffPrompt('codex', 'node .lore/lore.mjs', [], true);
+  const probe = handoffPrompt('codex', 'node .lore/lore.mjs', [], { probe: true });
   assert.match(probe, /1\) Nothing is hired for this repository\. Ask me whether to probe it: node \.lore\/lore\.mjs probe prints its fingerprints.*Run it only if I say so\. 2\) The board is empty/);
   assert.match(probe, /every discipline its work touches/);
   assert.doesNotMatch(probe, /["%^&|<>!\r\n`]/);

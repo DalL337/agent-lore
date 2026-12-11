@@ -2,7 +2,7 @@
 // repository; `brief` prints the board summary agents see at session start;
 // init.ts installs LORE (`lore init`, `lore sync`, `lore check`).
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { columnWithRole } from '../shared/boardOps.ts';
@@ -11,7 +11,7 @@ import type { Board, HudMeta } from '../shared/types.ts';
 import { createBoardStore } from './board.ts';
 import { boardIgnored, defaultPortFor, display, listPolicies, resolveConfig, type HudConfig } from './config.ts';
 import { createHudServer, type StaffApi } from './http.ts';
-import { applyPlan, pending, planInit } from './init.ts';
+import { applyPlan, pending, planInit, readConfig } from './init.ts';
 import { clearInstance, getJson, liveInstance, stopInstance, writeInstance, type HudInstance } from './instance.ts';
 import { createJournalIndex } from './journals.ts';
 import type { OwnerDesk } from './owner.ts';
@@ -29,6 +29,7 @@ import { activateInHud, approveInHud, staffView, taskViews, unitDetail } from '.
 export { getJson, resolveConfig, type HudConfig, type HudInstance };
 export { applyPlan, checkouts, checkRepo, describePlan, InitError, locate, pending, planInit, planWorktree, suiteDrift, type InitPlan } from './init.ts';
 export { planUninstall } from './uninstall.ts';
+export { isOurs as isLoreShortcut, makeShortcut, placesFor, removeShortcut, SAY_PLACE } from './shortcut.ts';
 export { createOwnerDesk, type OwnerDesk, type OwnerEvents } from './owner.ts';
 export { AGENT_IDS, AGENT_NAMES, agentLaunch, detectAgents, handoffPrompt, isAgentId, onPath } from './agents.ts';
 export { loadRepoUnits, lookup as lookupUnit } from './profiles/units.ts';
@@ -54,6 +55,20 @@ export function probeRepo(repo: string, options: { catalogDir: string; suiteDir?
     units = undefined;
   }
   return gatherProbe(repo, { units, suiteDir: options.suiteDir });
+}
+
+/**
+ * Set one of LORE's keys in .lore/config.json, keeping the rest as the owner
+ * wrote them; `undefined` removes it. For how the owner works (`lore mode`)
+ * and the owner HUD's shortcut.
+ */
+export function writeSetting(main: string, key: 'mode' | 'shortcut', value: unknown) {
+  const { config } = readConfig(main);
+  const next: Record<string, unknown> = { ...config };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  mkdirSync(path.join(main, '.lore'), { recursive: true });
+  writeFileSync(path.join(main, '.lore', 'config.json'), `${JSON.stringify(next, null, 2)}\n`);
 }
 
 /**
@@ -143,6 +158,15 @@ function defaultPackageDir(): string | null {
     dir = path.dirname(dir);
   }
   return null;
+}
+
+/** How to work with this owner (docs/plans/chat-and-probe.md, part 4): one line of the brief. */
+export function modeLine(mode: HudConfig['mode'], cli: string): string {
+  if (mode === 'chat') {
+    return `The owner works in chat: run LORE's commands yourself and explain what they show in plain words; bring the owner's decisions to the owner HUD as requests (\`--ask\`); show a command only when asked (\`${cli} mode\` changes this).`;
+  }
+  if (mode === 'commands') return `The owner runs LORE's commands: give each one written out in full, ready to paste (\`${cli} mode\` changes this).`;
+  return `How the owner works with LORE isn't recorded: ask them once whether they run LORE's commands themselves or want you to run them and explain, then record it (\`${cli} mode chat\` or \`${cli} mode commands\`).`;
 }
 
 /** The repository's units, read with the catalog of the LORE package this server came from; null when that fails. */
@@ -413,6 +437,7 @@ export async function brief(options: { repo: string; data?: string; cli?: string
   // Where the owner can see the board: the agent can point them at it, or start it.
   const live = await liveInstance(config);
   out.push(live ? `HUD: ${live.url} (running)` : `HUD: not running — \`${hud}\` starts it and opens the browser.`);
+  out.push(modeLine(config.mode, options.cli ?? 'lore'));
 
   const policy = m.policies.find((p) => p.name === 'board');
   out.push(

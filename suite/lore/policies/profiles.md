@@ -206,3 +206,26 @@ A review is the check between research and the owner's approval. Before
 
 Anything short of that is `--verdict changes`, with a note naming each
 problem.
+
+## 6. Working With an Owner in Chat
+
+Some owners run LORE's commands; others would rather say what they want
+and let the agent run them. The session brief says which this owner
+prefers (`lore mode`, kept in `.lore/config.json`). If it says nothing,
+ask once, and record the answer with `lore mode chat` or `lore mode
+commands`.
+
+- **In chat:** run LORE's commands yourself, and explain what they show in
+  plain words. Show a command only when asked. Bring each decision that is
+  the owner's to the owner HUD as a request (§1), and tell the owner it is
+  waiting there.
+- **With commands:** give the owner each command written out in full,
+  with the values filled in, ready to paste.
+- **Either way,** the owner's acts stay theirs: a request decides nothing
+  until the owner answers it in the owner HUD.
+- When the owner's messages stop matching the setting, ask whether to
+  change it.
+
+The owner can also have a shortcut that opens the owner HUD in a terminal
+(`lore shortcut`). It writes outside the repository, so make it only when
+the owner says yes.

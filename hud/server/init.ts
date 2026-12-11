@@ -587,7 +587,7 @@ export function readConfig(main: string): { text: string | null; config: Record<
 }
 
 /** The keys LORE writes in config.json; the rest are the owner's. */
-export const CONFIG_KEYS = ['agents', 'agent', 'autostart', 'memory'];
+export const CONFIG_KEYS = ['agents', 'agent', 'autostart', 'memory', 'mode', 'shortcut'];
 
 /** The agents config.json lists, plus those asked for; and Claude's seeded memory folder. */
 function agentsOf(config: Record<string, unknown>, options: Pick<InitOptions, 'agents' | 'claudeMemory'>) {

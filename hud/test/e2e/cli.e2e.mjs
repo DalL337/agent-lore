@@ -573,7 +573,33 @@ try {
   const updated = run(fresh, 'update');
   check('lore update: everything current', updated.code === 0 && /Everything LORE generates is current/.test(updated.out), updated.code === 0 ? '' : updated.out);
 
+  // How the owner works, and the owner HUD's shortcut (docs/plans/chat-and-probe.md, parts 3 and 4): both go with uninstall.
+  const unset = run(fresh, 'mode');
+  const chat = run(fresh, 'mode', 'chat');
+  const briefChat = run(fresh, 'brief');
+  const badMode = run(fresh, 'mode', 'sometimes');
+  const shortcuts = await mkdtemp(path.join(tmpdir(), 'lore-shortcut-e2e-'));
+  const withDir = (...a) => spawnSync(process.execPath, [bin, ...a], { cwd: fresh, encoding: 'utf8', timeout: 60_000, env: { ...process.env, LORE_SHORTCUT_DIR: shortcuts } });
+  const place = process.platform === 'linux' ? 'menu' : 'desktop';
+  const madeShortcut = withDir('shortcut', place);
+  const where = withDir('shortcut');
+  const made = readdirSync(shortcuts);
+  check(
+    'lore mode records how the owner works, and the brief says it; lore shortcut makes the owner HUD’s shortcut where asked',
+    /^Not recorded yet\./m.test(unset.out) &&
+      chat.code === 0 &&
+      /The owner works in chat: run LORE's commands yourself/.test(briefChat.out) &&
+      badMode.code === 1 &&
+      madeShortcut.status === 0 &&
+      made.length === 1 &&
+      /^(LORE owner HUD - .+\.(lnk|command)|lore-owner-hud-.+\.desktop)$/.test(made[0]) &&
+      where.stdout.includes(made[0]),
+    [unset.out, chat.out, madeShortcut.stdout + madeShortcut.stderr, where.stdout].join(' | '),
+  );
+
   const removed = run(fresh, 'uninstall');
+  check('lore uninstall removes the owner HUD’s shortcut too', readdirSync(shortcuts).length === 0 && /removed the owner HUD's shortcut/.test(removed.out), removed.out);
+  await rm(shortcuts, { recursive: true, force: true }).catch(() => {});
   check('lore uninstall stops the HUD and empties the worktree of LORE', removed.code === 0 && (!worktreePid || !alive(worktreePid)) && gitAt(branch, 'status', '--porcelain', '--untracked-files=all') === '', removed.code === 0 ? '' : removed.out);
   gitAt(fresh, 'worktree', 'remove', branch);
   check('…and the repository is byte for byte as it was before lore init', snapshot(fresh) === before);
