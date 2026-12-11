@@ -1,6 +1,6 @@
 import { roleOf } from '../shared/boardOps.ts';
 import { inboxItems, ownPrs, type InboxItem } from '../shared/inbox.ts';
-import type { Board, Card, GhItem, HudMeta, JournalSummary, RepoState } from '../shared/types.ts';
+import type { Board, Card, GhItem, HudMeta, JournalSummary, RepoState, StaffView } from '../shared/types.ts';
 
 export type JournalFilter = 'attention' | 'open' | 'stale' | 'concluded' | 'closed' | 'all';
 
@@ -27,6 +27,13 @@ export const state = {
   drawerMode: (readPref('drawer-mode') === 'overlay' ? 'overlay' : 'push') as 'push' | 'overlay',
   /** Columns the owner stacked or dealt out by hand (column id → stacked); the rest follow their role. */
   stackOverrides: {} as Record<string, boolean>,
+  /** The hired staff (lore/profiles/), for the Staff panel. */
+  staff: null as StaffView | null,
+  staffError: null as string | null,
+  /** Is this an owner HUD, and is this tab the one it paired? */
+  owner: { desk: false, paired: false },
+  /** Why pairing this tab failed, shown in the Staff panel until it pairs. */
+  pairError: null as string | null,
 };
 
 /**

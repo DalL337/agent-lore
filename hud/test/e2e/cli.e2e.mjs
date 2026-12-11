@@ -56,6 +56,14 @@ try {
   const again = lore('hud', '--no-open');
   check('lore hud again reuses the running one', again.code === 0 && /already running/.test(again.out) && (await registry())?.pid === pid);
 
+  // The owner HUD needs a real terminal, which this shell (like an agent's) lacks.
+  const owner = lore('hud', '--owner', '--no-open');
+  check(
+    'lore hud --owner refuses without a terminal and leaves the HUD running',
+    owner.code === 1 && /--owner needs your own terminal/.test(owner.out) && (await registry())?.pid === pid && meta?.owner === false,
+    owner.out.split('\n')[0],
+  );
+
   const status = lore('hud', 'status');
   check('lore hud status reports it', status.code === 0 && status.out.includes(`running → ${entry?.url}`));
 
@@ -260,7 +268,7 @@ try {
     'lore profile approve without a terminal: refused (exit 1), naming the command the owner runs; units written here wait for a review',
     refused.code === 1 &&
       /only the owner can do it, at a terminal/.test(refused.out) &&
-      /Owner: run `lore profile approve designer@1\.0\.0 qa@1\.0\.0` in your own terminal\./.test(refused.out) &&
+      /Owner: run `lore profile approve designer@1\.0\.0 qa@1\.0\.0` in your own terminal\. Or run `lore hud --owner` there/.test(refused.out) &&
       /web@1\.0\.0 · profile .*\n {4}✗ was written or adapted here, so it needs an independent review/.test(refused.out) &&
       !existsSync(ledger),
     refused.code === 1 ? '' : refused.out,

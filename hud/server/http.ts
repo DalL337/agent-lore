@@ -7,14 +7,30 @@
 // name or address (the Host check defeats DNS rebinding), refuses
 // cross-origin requests, and takes POST bodies as JSON only, so a page on
 // another site cannot drive the board through the owner's browser.
+//
+// The board is open to anyone who can reach it, agents included, as it
+// always was. The owner's two acts on profiles, approve and activate, are
+// not: they need an owner HUD (one started at the owner's terminal) and the
+// session of the browser it paired (owner.ts).
 
 import { watch, type FSWatcher } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { CardPatch, HudMeta } from '../shared/types.ts';
+import type { CardPatch, HudMeta, StaffUnitDetail, StaffView, TaskView } from '../shared/types.ts';
 import { BoardError, type BoardStore } from './board.ts';
 import type { JournalIndex } from './journals.ts';
+import { OWNER_HEADER, type OwnerDesk } from './owner.ts';
+
+/** The hired staff, as the Staff panel and the card drawer read it, and the owner's two acts on it. */
+export interface StaffApi {
+  view(): StaffView;
+  unit(ref: string): StaffUnitDetail | null;
+  tasks(card: string): TaskView[];
+  /** `approved`: this call recorded a new approval. */
+  approve(ref: string, digest: string, typed: string): Promise<{ ok: boolean; lines: string[]; approved: boolean }>;
+  activate(key: string, answers: Record<string, string>): Promise<{ ok: boolean; lines: string[] }>;
+}
 
 export interface HudContext {
   board: BoardStore;
@@ -23,9 +39,17 @@ export interface HudContext {
   meta(): HudMeta;
   /** Built page (index.html + assets), or null to serve the API alone. */
   clientDir: string | null;
-  /** Directories to watch: board file's folder, journals folder. */
-  watch: { boardPath: string; journalsDir: string };
+  staff: StaffApi;
+  /** The owner HUD's desk; null for a HUD started anywhere but the owner's terminal. */
+  owner: OwnerDesk | null;
+  /** Directories to watch: board file's folder, journals folder, lore/profiles/ and the task records. */
+  watch: { boardPath: string; journalsDir: string; profilesDir?: string; tasksDir?: string };
 }
+
+const NOT_OWNER_HUD =
+  "Approving and activating here needs the owner HUD, and this HUD was started in the background. Run `lore hud --owner` in your own terminal: it takes over this HUD and opens a browser tab that can act for you.";
+const NOT_PAIRED =
+  'This tab is not the one the owner HUD paired. In the terminal running `lore hud --owner`, press Enter: a new tab opens that can act for you (and this one stops being able to).';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -158,6 +182,18 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
     if (!ctx.board.isOwnWrite(text)) push('board');
   });
   const stopJournals = watchDir(ctx.watch.journalsDir, (f) => f.endsWith('.md'), () => push('journals'));
+  const stopProfiles = ctx.watch.profilesDir
+    ? watchDir(ctx.watch.profilesDir, (f) => f === 'ledger.jsonl' || f === 'lock.json' || f === 'project.json', () => push('staff'))
+    : () => {};
+  const stopTasks = ctx.watch.tasksDir ? watchDir(ctx.watch.tasksDir, (f) => f.endsWith('.json'), () => push('tasks')) : () => {};
+
+  /** An owner act: only the owner HUD, and only from the tab it paired. */
+  const ownerOnly = (req: IncomingMessage) => {
+    if (!ctx.owner) throw new BoardError(NOT_OWNER_HUD, 403);
+    const session = req.headers[OWNER_HEADER];
+    if (!ctx.owner.holds(Array.isArray(session) ? session[0] : session)) throw new BoardError(NOT_PAIRED, 403);
+    return ctx.owner;
+  };
   const heartbeat = setInterval(() => {
     for (const res of clients) res.write(': ping\n\n');
   }, 25_000);
@@ -215,6 +251,45 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
       }
       case 'GET /repo':
         return send(res, 200, await ctx.repo.get(url.searchParams.has('force')));
+      case 'GET /owner': {
+        const session = req.headers[OWNER_HEADER];
+        return send(res, 200, { desk: Boolean(ctx.owner), paired: Boolean(ctx.owner?.holds(Array.isArray(session) ? session[0] : session)) });
+      }
+      case 'POST /owner/pair': {
+        if (!ctx.owner) throw new BoardError(NOT_OWNER_HUD, 403);
+        const b = await readJson(req);
+        const session = ctx.owner.redeem(String(b.pass ?? ''));
+        if (!session) {
+          throw new BoardError(
+            'This owner link was already used, or it expired. If you did not use it yourself, something else on this computer may have: in the terminal running `lore hud --owner`, press Enter for a new link, which ends any other session.',
+            403,
+          );
+        }
+        return send(res, 200, { session });
+      }
+      case 'GET /staff':
+        return send(res, 200, ctx.staff.view());
+      case 'GET /staff/unit': {
+        const detail = ctx.staff.unit(url.searchParams.get('ref') ?? '');
+        return detail ? send(res, 200, detail) : send(res, 404, { error: `no profile or professional ${url.searchParams.get('ref')} here` });
+      }
+      case 'GET /tasks':
+        return send(res, 200, ctx.staff.tasks(url.searchParams.get('card') ?? ''));
+      case 'POST /staff/approve': {
+        const desk = ownerOnly(req);
+        const b = await readJson(req);
+        const outcome = await ctx.staff.approve(String(b.ref ?? ''), String(b.digest ?? ''), String(b.typed ?? ''));
+        if (outcome.approved) desk.acted(`approved ${b.ref} in the HUD`);
+        return send(res, 200, outcome);
+      }
+      case 'POST /staff/activate': {
+        const desk = ownerOnly(req);
+        const b = await readJson(req);
+        const answers = b.answers && typeof b.answers === 'object' ? (b.answers as Record<string, string>) : {};
+        const outcome = await ctx.staff.activate(String(b.key ?? ''), answers);
+        if (outcome.ok) desk.acted('activated the staff in the HUD');
+        return send(res, 200, outcome);
+      }
       default:
         return send(res, 404, { error: `no route ${route}` });
     }
@@ -242,6 +317,8 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
       new Promise<void>((resolve) => {
         stopBoard();
         stopJournals();
+        stopProfiles();
+        stopTasks();
         clearInterval(heartbeat);
         for (const res of clients) res.end();
         clients.clear();

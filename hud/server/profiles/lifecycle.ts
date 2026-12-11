@@ -10,13 +10,16 @@
 // The terminal check is the caller's (`Gate`): the CLI asks whether stdin
 // and stdout are both a TTY, and tests pass a gate of their own. Nothing in
 // LORE reads an environment variable or a flag that would stand in for the
-// owner. An agent that fakes a terminal on purpose isn't stopped by this;
-// every owner act is in the ledger, and the next brief shows it.
+// owner. The owner HUD (slice 7, hud/server/owner.ts) is the one other
+// gate: a HUD whose own process runs at the owner's terminal, acting for
+// the browser it paired, with the same typed words; its acts are recorded
+// `via: hud`. An agent that fakes a terminal on purpose isn't stopped by
+// this; every owner act is in the ledger, and the next brief shows it.
 
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { addProfilesPolicy, sourceErrors } from './authoring.ts';
-import { digestFiles, normalizeText, shortDigest } from './digest.ts';
+import { canonicalJson, digestFiles, normalizeText, shortDigest } from './digest.ts';
 import {
   AGENT_ID,
   appendEntry,
@@ -42,6 +45,7 @@ import {
   writeLock,
   type Lock,
   type LockStatus,
+  type RequirementDiff,
 } from './lock.ts';
 import { PROJECT_FILE, readProject, type ProjectConfig, type ProjectFile, type Waiver } from './project.ts';
 import { resolve, type Resolution } from './resolve.ts';
@@ -50,7 +54,10 @@ import { hiddenCode, loadUnits, lookup, type RepoUnits } from './units.ts';
 
 /** How an act reaches the owner. */
 export interface Gate {
-  /** A real terminal: stdin and stdout both. An agent's shell has none. */
+  /**
+   * The owner is there to ask: a real terminal (stdin and stdout both), or
+   * the owner HUD's paired browser. An agent's shell has neither.
+   */
   terminal: boolean;
   /** Ask the owner; the answer as typed. Only called when `terminal` is true. */
   ask(question: string): Promise<string>;
@@ -65,6 +72,8 @@ export interface Act {
   now?: () => Date;
   /** LORE's suite (suite/lore/), for the policy the first activation adds. */
   suiteDir?: string;
+  /** Where the owner acts, when not at a terminal: the owner HUD. Recorded with the owner's entries. */
+  via?: 'hud';
 }
 
 export interface Outcome {
@@ -72,6 +81,8 @@ export interface Outcome {
   ok: boolean;
   /** The lock or a suspension changed, so the agents' generated files need regenerating. */
   regenerate?: boolean;
+  /** Activation: the units it waits for, unapproved or suspended (the HUD lists them its own way). */
+  waiting?: { unapproved: string[]; suspended: string[] };
 }
 
 interface State {
@@ -88,12 +99,15 @@ function stateOf(set: RepoUnits): State {
   return { status, ledger: status.ledger, project: readProject(set.projectDir, set.labels.project, set.reserved) };
 }
 
-/** Refuse an owner act in a shell without a terminal, naming the command the owner runs. */
-function refuse(lines: string[], what: string, command: string): Outcome {
+/**
+ * Refuse an owner act in a shell without a terminal, naming the command the
+ * owner runs; for the acts the owner HUD takes too (`hud`), that as well.
+ */
+function refuse(lines: string[], what: string, command: string, hud?: 'approve' | 'activate'): Outcome {
   lines.push(
     '',
     `${what} changes what this project's agents work under, so only the owner can do it, at a terminal. This shell has no terminal (an agent's shell never does), so LORE didn't.`,
-    `Owner: run \`${command}\` in your own terminal.`,
+    `Owner: run \`${command}\` in your own terminal.${hud ? ` Or run \`lore hud --owner\` there, and ${hud} in the browser tab it opens.` : ''}`,
   );
   return { lines, ok: false };
 }
@@ -122,7 +136,7 @@ function noteProblem(note: string | undefined, flag: string): string | null {
 }
 
 /** A unit identical to LORE's catalog copy: approval doesn't wait for a review. */
-function fromCatalog(set: RepoUnits, unit: Unit): boolean {
+export function fromCatalog(set: RepoUnits, unit: Unit): boolean {
   return unit.origin === 'catalog' || set.units.some((u) => u.ref === unit.ref && u.origin === 'catalog' && u.digest === unit.digest);
 }
 
@@ -227,7 +241,7 @@ function lockIn(act: Act, s: State, res: Resolution, entry: Omit<Entry, 'prev' |
   const approvals = new Map(res.units.map((u) => [u.digest, approvalOf(s.ledger, u.digest)!.hash]));
   const lock = lockFrom(res, approvals, timeOf(act));
   const copied = copyIn(act.set, res);
-  appendEntry(act.set.projectDir, s.ledger, { ...entry, at: lock.activated, by: 'owner', lock: lockDigest(lock), state: lock, project: config });
+  appendEntry(act.set.projectDir, s.ledger, { ...entry, at: lock.activated, by: 'owner', via: act.via, lock: lockDigest(lock), state: lock, project: config });
   writeLock(act.set.projectDir, lock);
   return { lock, copied };
 }
@@ -268,7 +282,7 @@ export async function review(act: Act, query: string, opts: { by?: string; verdi
 // ── approve ─────────────────────────────────────────────────────────
 
 /** Why `unit` can't be approved yet, or null. */
-function blockedApproval(set: RepoUnits, ledger: Ledger, unit: Unit): string | null {
+export function blockedApproval(set: RepoUnits, ledger: Ledger, unit: Unit): string | null {
   if (!ok(unit)) return `has errors: \`lore profile validate ${unit.ref}\``;
   const held = suspensions(ledger).get(unit.ref);
   if (held) return `is suspended (${held.at.slice(0, 10)}, ${held.by}${held.note ? `: ${held.note}` : ''})`;
@@ -321,7 +335,7 @@ export async function approve(act: Act, queries: string[]): Promise<Outcome> {
     ready.push(unit);
   }
   if (!ready.length) return { ok: blocked === 0, lines };
-  if (!gate.terminal) return refuse(lines, 'Approval', `lore profile approve ${ready.map((u) => u.ref).join(' ')}`);
+  if (!gate.terminal) return refuse(lines, 'Approval', `lore profile approve ${ready.map((u) => u.ref).join(' ')}`, 'approve');
   let approvedAny = false;
   for (const unit of ready) {
     const m = unit.manifest!;
@@ -337,7 +351,7 @@ export async function approve(act: Act, queries: string[]): Promise<Outcome> {
       lines.push(`  not approved`);
       continue;
     }
-    appendEntry(set.projectDir, s.ledger, { at: timeOf(act), event: 'approve', by: 'owner', ref: unit.ref, digest: unit.digest });
+    appendEntry(set.projectDir, s.ledger, { at: timeOf(act), event: 'approve', by: 'owner', via: act.via, ref: unit.ref, digest: unit.digest });
     lines.push(`  approved (${s.ledger.where})`);
     approvedAny = true;
   }
@@ -352,11 +366,29 @@ function flush(lines: string[], gate: Gate) {
 
 // ── activate ────────────────────────────────────────────────────────
 
-export async function activate(act: Act): Promise<Outcome> {
-  const { set, gate } = act;
-  const s = stateOf(set);
-  const broken = brokenLedger(s.ledger);
-  if (broken) return broken;
+/** What activating would do, as the owner sees it before confirming: at a terminal, or in the owner HUD. */
+export interface ActivationPlan {
+  res: Resolution;
+  current: Lock | null;
+  diff: RequirementDiff;
+  waivers: { lines: string[]; loosens: string[] };
+  /** What it lets go of, which the owner acknowledges on its own (`loosen`). */
+  loosens: string[];
+  /** The summary the owner reads. */
+  lines: string[];
+  /**
+   * A fingerprint of all of it: the staff it would lock, the lock it
+   * replaces, project.json, and what loosens. The owner HUD sends it back,
+   * so what's activated is what the owner saw.
+   */
+  key: string;
+  raw: Record<string, unknown>;
+}
+
+const isPlan = (p: ActivationPlan | Outcome): p is ActivationPlan => 'key' in p;
+
+/** What activating would do; or the outcome saying why it can't, or needn't. */
+function prepareActivation(set: RepoUnits, s: State, at: string): ActivationPlan | Outcome {
   if (!s.project.exists || (!s.project.config?.profiles.length && !s.status.file.lock?.hired.length)) {
     return { ok: false, lines: [`Nothing to activate: ${s.project.where} doesn't hire a profile.`] };
   }
@@ -366,6 +398,7 @@ export async function activate(act: Act): Promise<Outcome> {
   if (need.unapproved.length || need.suspended.length) {
     return {
       ok: false,
+      waiting: { unapproved: need.unapproved.map((u) => u.ref), suspended: need.suspended.map((s) => s.ref!) },
       lines: [
         'Not every unit it needs can be activated yet:',
         ...need.unapproved.map((u) => `  ✗ ${u.ref} isn't approved at ${shortDigest(u.digest)}`),
@@ -375,7 +408,7 @@ export async function activate(act: Act): Promise<Outcome> {
     };
   }
   const current = s.status.file.lock;
-  const draft = lockFrom(res, new Map(res.units.map((u) => [u.digest, approvalOf(s.ledger, u.digest)!.hash])), timeOf(act));
+  const draft = lockFrom(res, new Map(res.units.map((u) => [u.digest, approvalOf(s.ledger, u.digest)!.hash])), at);
   if (current && sameStaff(current, draft) && !s.status.problems.length) return { ok: true, lines: ['Already active: the lock matches what project.json hires.'] };
   const diff = diffRequirements(current?.requirements ?? [], draft.requirements);
   const raw = rawProject(set);
@@ -388,7 +421,34 @@ export async function activate(act: Act): Promise<Outcome> {
     ...waivers.lines,
     ...res.roles.map((r) => `  role ${r.key}: ${r.professional}`),
   ];
-  if (!gate.terminal) return refuse(lines, 'Activation', 'lore profile activate');
+  const staff = { ...draft, activated: '', units: draft.units.map((u) => ({ ...u, approval: '' })) };
+  const key = digestFiles([{ name: 'activation.json', text: JSON.stringify({ staff: lockDigest(staff), current: s.status.file.digest ?? null, project: canonicalJson(raw), loosens }) }]);
+  return { res, current, diff, waivers, loosens, lines, key, raw };
+}
+
+/** What `lore profile activate` would do now (the owner HUD shows it before the owner confirms). */
+export function previewActivation(set: RepoUnits, now = new Date()): ActivationPlan | Outcome {
+  const s = stateOf(set);
+  return brokenLedger(s.ledger) ?? prepareActivation(set, s, now.toISOString());
+}
+
+/**
+ * Activate what project.json hires. With `expect` (the owner HUD), only
+ * when it would still do what the owner was shown.
+ */
+export async function activate(act: Act, opts: { expect?: string } = {}): Promise<Outcome> {
+  const { set, gate } = act;
+  const s = stateOf(set);
+  const broken = brokenLedger(s.ledger);
+  if (broken) return broken;
+  const plan = prepareActivation(set, s, timeOf(act));
+  if (!isPlan(plan)) return plan;
+  if (opts.expect !== undefined && opts.expect !== plan.key) {
+    return { ok: false, lines: ['What activating would do changed after it was shown (a file, an approval or the lock changed): look at it again before activating.'] };
+  }
+  const { res, loosens, raw } = plan;
+  const lines = [...plan.lines];
+  if (!gate.terminal) return refuse(lines, 'Activation', 'lore profile activate', 'activate');
   flush(lines, gate);
   if (!(await acceptLoosening(gate, loosens, lines))) return { ok: false, lines };
   if (!(await typed(gate, 'Activate this staff?', 'activate'))) return { ok: false, lines: [...lines, 'Not activated.'] };
@@ -615,7 +675,7 @@ export function ownerActs(ledger: Ledger, now: Date, days = RECENT_DAYS): string
       if (e.event === 'task') return `${e.at.slice(0, 10)} ${e.act === 'migrate' ? `moved task ${e.task} to the current lock` : `${TASK_ACTS[e.act!]} task ${e.task}`}`;
       const lock = e.state as Lock | undefined;
       const what = e.event === 'approve' ? `${e.ref} (${shortDigest(e.digest!)})` : e.event === 'remove' || e.event === 'upgrade' || e.event === 'unsuspend' ? e.ref : lock?.hired.join(', ') || 'nothing hired';
-      return `${e.at.slice(0, 10)} ${OWNER_ACTS[e.event]} ${what}`;
+      return `${e.at.slice(0, 10)} ${OWNER_ACTS[e.event]} ${what}${e.via === 'hud' ? ' in the HUD' : ''}`;
     });
 }
 

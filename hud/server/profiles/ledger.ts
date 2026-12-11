@@ -41,8 +41,10 @@ export interface Entry {
   /** When, as an ISO time. */
   at: string;
   event: EventName;
-  /** Who: `owner` for the owner's acts at a terminal, else the agent's id as it gave it. */
+  /** Who: `owner` for the owner's acts (at a terminal, or in the owner HUD), else the agent's id as it gave it. */
   by: string;
+  /** Where the owner acted, when it wasn't at a terminal: `hud`, the owner HUD (slice 7). */
+  via?: 'hud';
   /** The hash of an earlier line (null on the first). */
   prev: string | null;
   /** The unit (id@version), for unit events; the profile, for remove and upgrade. */
@@ -106,6 +108,7 @@ function shapeProblem(e: Record<string, unknown>): string | null {
   if (e.verdict !== undefined && e.verdict !== 'pass' && e.verdict !== 'changes') return 'a verdict LORE doesn\'t know';
   if (LOCKING.has(event) && (typeof e.lock !== 'string' || !DIGEST.test(e.lock) || typeof e.state !== 'object' || e.state === null)) return 'no lock';
   if (e.note !== undefined && (typeof e.note !== 'string' || e.note.includes('\n'))) return 'a note that is not one line of text';
+  if (e.via !== undefined && (e.via !== 'hud' || e.by !== 'owner')) return 'an act through a channel LORE doesn\'t know';
   if ([e.from, e.to].some((r) => r !== undefined && (typeof r !== 'string' || !REF.test(r)))) return 'an upgrade without exact versions';
   return null;
 }
@@ -164,7 +167,7 @@ export function appendEntry(projectDir: string, ledger: Ledger, entry: Omit<Entr
   const full: Entry = { ...entry, prev: ledger.head };
   // Keys in a fixed order, so the line reads the same way every time.
   const ordered = Object.fromEntries(
-    ['at', 'event', 'by', 'ref', 'task', 'act', 'digest', 'verdict', 'note', 'from', 'to', 'loosens', 'lock', 'state', 'project', 'prev']
+    ['at', 'event', 'by', 'via', 'ref', 'task', 'act', 'digest', 'verdict', 'note', 'from', 'to', 'loosens', 'lock', 'state', 'project', 'prev']
       .filter((k) => full[k as keyof Entry] !== undefined)
       .map((k) => [k, full[k as keyof Entry]]),
   );

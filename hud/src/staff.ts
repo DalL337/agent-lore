@@ -1,0 +1,514 @@
+// The Staff panel (docs/plans/profile-system.md, slice 7): what
+// lore/profiles/project.json hires and the lock holds, each unit with where
+// it stands with the owner, its reviews, its requirements and its document,
+// and what activating would change, requirement by requirement.
+//
+// In the owner HUD's paired tab (`lore hud --owner`, server/owner.ts) the
+// owner approves each unit and activates the staff here, typing the same
+// words the terminal asks for. Anywhere else the page shows everything and
+// gives the commands the owner runs at a terminal. Agents can read all of
+// it; none of it acts for them.
+
+import type { DiffLine, Led, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
+import { toast } from './actions.ts';
+import { api, ownerSession, setOwnerSession } from './api.ts';
+import { h, localStamp, mount, type Child } from './dom.ts';
+import { openUnit } from './drawer.ts';
+import { renderMarkdown } from './markdown.ts';
+import { rerender, state } from './state.ts';
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export const STATE_LED: Record<UnitState, Led> = {
+  active: 'green',
+  approved: 'blue',
+  ready: 'pulse',
+  waiting: 'amber',
+  changed: 'red',
+  suspended: 'red',
+};
+const STATE_LABEL: Record<UnitState, string> = {
+  active: 'active',
+  approved: 'approved',
+  ready: 'ready for you',
+  waiting: 'waiting',
+  changed: 'changed',
+  suspended: 'suspended',
+};
+
+// ── Loading and pairing ─────────────────────────────────────────────
+
+export async function loadStaff() {
+  try {
+    state.staff = await api.staff();
+    state.staffError = null;
+  } catch (err) {
+    state.staffError = message(err);
+  }
+  rerender();
+}
+
+export async function loadOwner() {
+  try {
+    state.owner = await api.owner();
+  } catch {
+    state.owner = { desk: false, paired: false };
+  }
+  // A session the HUD no longer knows (it restarted, or another tab paired) is dropped.
+  if (!state.owner.paired && ownerSession()) setOwnerSession(null);
+  rerender();
+}
+
+/**
+ * A tab `lore hud --owner` opened carries a one-time pass: take it out of
+ * the address at once, then trade it for this tab's session. True when the
+ * address had one.
+ */
+export async function pairFromUrl(): Promise<boolean> {
+  const url = new URL(location.href);
+  const pass = url.searchParams.get('pair');
+  if (pass === null) return false;
+  url.searchParams.delete('pair');
+  history.replaceState(null, '', url);
+  try {
+    setOwnerSession((await api.pair(pass)).session);
+    state.pairError = null;
+    toast('This tab acts for you: it can approve and activate profiles');
+  } catch (err) {
+    setOwnerSession(null);
+    state.pairError = message(err);
+  }
+  await loadOwner();
+  return true;
+}
+
+/** Units waiting on the owner, and a staff ready to activate: the nav's count. */
+export function staffAttention(): number {
+  const v = state.staff;
+  if (!v) return 0;
+  return v.units.filter((u) => u.state === 'ready').length + (v.activation.state === 'ready' ? 1 : 0);
+}
+
+// ── Small parts ─────────────────────────────────────────────────────
+
+/** A command to run, with a click to copy it. */
+function command(text: string): HTMLElement {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'cmd',
+      title: 'Copy',
+      onclick: () => void navigator.clipboard?.writeText(text).then(() => toast('Copied')),
+    },
+    h('code', null, text),
+  );
+}
+
+function stateTag(s: UnitState): HTMLElement {
+  return h('span', { class: 'unit-state', 'data-state': s }, h('span', { class: 'led', 'data-led': STATE_LED[s], 'aria-hidden': 'true' }), STATE_LABEL[s]);
+}
+
+const level = (l: 'must' | 'should') => h('span', { class: 'level', 'data-level': l }, l);
+
+function diffLines(lines: DiffLine[]): HTMLElement {
+  if (!lines.length) return h('p', { class: 'muted small' }, 'No requirement changes.');
+  return h(
+    'div',
+    { class: 'diff' },
+    lines.map((l) =>
+      h(
+        'div',
+        { class: 'diff-line', 'data-mark': l.mark, 'data-loosens': l.loosens ? 'true' : null },
+        h('span', { class: 'diff-mark', 'aria-hidden': 'true' }, l.mark),
+        h(
+          'div',
+          { class: 'diff-body' },
+          h('div', { class: 'diff-id' }, h('span', { class: 'mono' }, l.id), level(l.level), l.loosens ? h('span', { class: 'loosens' }, 'loosens') : null),
+          l.text ? h('p', null, l.text) : null,
+        ),
+      ),
+    ),
+  );
+}
+
+/** Who acts here: this tab (paired), the owner HUD in another tab, or nobody (a background HUD). */
+function ownerNote(): HTMLElement {
+  const { desk, paired } = state.owner;
+  if (paired) return h('p', { class: 'hint' }, 'This tab acts for you: it can approve and activate. The terminal running the owner HUD lists each act, and the ledger records it.');
+  return h(
+    'div',
+    { class: 'owner-note' },
+    state.pairError ? h('div', { class: 'banner banner-error' }, state.pairError) : null,
+    desk
+      ? h('p', { class: 'hint hint-amber' }, 'This is the owner HUD, but this tab is not the one it paired. Press Enter in its terminal for a tab that can act for you.')
+      : h(
+          'p',
+          { class: 'muted small' },
+          'To approve and activate from here, run this in your own terminal; it takes over this HUD and opens a tab that can act for you. No agent can, from any HUD.',
+        ),
+    desk ? null : command('lore hud --owner'),
+  );
+}
+
+function section(title: string, ...children: Child[]): HTMLElement {
+  return h('section', { class: 'staff-sec' }, h('h3', null, title), children);
+}
+
+/** The requirement diff behind its counts: open when it's short, or when something loosens. */
+function requirementChanges(lines: DiffLine[]): HTMLElement {
+  const count = (mark: DiffLine['mark']) => lines.filter((l) => l.mark === mark).length;
+  const parts = [
+    count('+') && `${count('+')} added`,
+    count('↑') && `${count('↑')} raised`,
+    count('~') && `${count('~')} changed`,
+    count('↓') && `${count('↓')} lowered`,
+    count('−') && `${count('−')} removed`,
+  ].filter(Boolean);
+  const loosens = lines.filter((l) => l.loosens).length;
+  return h(
+    'details',
+    { class: 'changes', open: lines.length <= 12 || loosens > 0 },
+    h('summary', null, h('span', { class: 'changes-title' }, 'Requirements'), ` ${parts.join(' · ') || 'no change'}`, loosens ? h('span', { class: 'loosens' }, `${loosens} loosen${loosens === 1 ? 's' : ''}`) : null),
+    diffLines(lines),
+  );
+}
+
+// ── The panel ───────────────────────────────────────────────────────
+
+let rendered = '';
+/** What the owner has typed into the activation form, kept across renders. */
+const typed = new Map<string, string>();
+
+/** Render the panel; unchanged data leaves it as it is, so typing isn't lost to an unrelated update. */
+export function renderStaff(el: HTMLElement) {
+  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError]);
+  if (signature === rendered && el.childElementCount) return;
+  rendered = signature;
+  const v = state.staff;
+  mount(
+    el,
+    ownerNote(),
+    state.staffError ? h('div', { class: 'banner banner-error' }, `lore/profiles/: ${state.staffError}`) : null,
+    // What's actionable first: activating, when it's the one step left; otherwise the units to approve.
+    v
+      ? [problems(v), ...(v.activation.state === 'ready' ? [activation(v), units(v)] : [units(v), activation(v)]), roles(v), ledger(v)]
+      : state.staffError
+        ? null
+        : h('p', { class: 'muted' }, 'Loading…'),
+  );
+}
+
+function problems(v: StaffView): Child {
+  return [
+    v.problems.length
+      ? h(
+          'div',
+          { class: 'banner banner-error' },
+          h('strong', null, `${v.problems.length} problem${v.problems.length === 1 ? '' : 's'} \`lore check\` fails on`),
+          h('ul', null, v.problems.map((p) => h('li', null, p))),
+          "Don't rely on the roles they touch until they're settled.",
+        )
+      : null,
+    v.warnings.length ? h('div', { class: 'hint hint-amber' }, h('ul', null, v.warnings.map((w) => h('li', null, w)))) : null,
+  ];
+}
+
+function activation(v: StaffView): HTMLElement {
+  const a = v.activation;
+  if (a.state === 'none') {
+    return section(
+      'Hired',
+      h('p', { class: 'muted' }, `Nothing is hired: ${v.project.where} ${v.project.exists ? 'hires no profile' : "doesn't exist yet"}, so this project's agents work under core rules alone.`),
+      h('p', { class: 'muted small' }, 'An agent can recommend profiles from what this repository holds, or name one:'),
+      command('lore init --profiles game'),
+    );
+  }
+  if (a.state === 'current') return section('Activation', h('p', { class: 'hint' }, 'Active: the lock matches what project.json hires.'));
+  if (a.state === 'blocked') {
+    const w = a.waiting;
+    if (w && !w.suspended.length) {
+      const n = w.unapproved.length;
+      return section('Activation', h('p', { class: 'muted' }, `Activating waits for your approval of ${n === 1 ? 'one unit' : `${n} units`}, under Units (${w.unapproved.join(', ')}).`));
+    }
+    return section('Activation', h('p', { class: 'muted small' }, 'Not yet:'), h('pre', { class: 'lines' }, a.lines.join('\n')));
+  }
+  return activationForm(a.plan);
+}
+
+function activationForm(plan: StaffActivation): HTMLElement {
+  const paired = state.owner.paired;
+  const result = h('div', { class: 'act-result' });
+  const inputs = plan.confirm.map((c) => {
+    const id = `${plan.key}:${c.word}`;
+    const input = h('input', {
+      class: 'mono',
+      value: typed.get(id) ?? '',
+      placeholder: `type ${c.word}`,
+      autocomplete: 'off',
+      spellcheck: 'false',
+      disabled: !paired,
+      'aria-label': `${c.question} Type ${c.word} to confirm.`,
+      oninput: () => {
+        typed.set(id, input.value);
+        sync();
+      },
+    });
+    return { c, input };
+  });
+  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Activate');
+  const sync = () => {
+    button.disabled = !paired || !inputs.every(({ c, input }) => input.value.trim() === c.word);
+  };
+  sync();
+  const submit = async () => {
+    button.toggleAttribute('data-busy', true);
+    try {
+      const out = await api.activate(plan.key, Object.fromEntries(inputs.map(({ c, input }) => [c.word, input.value])));
+      if (out.ok) {
+        for (const { c } of inputs) typed.delete(`${plan.key}:${c.word}`);
+        toast('Activated');
+      }
+      mount(result, h('pre', { class: `lines${out.ok ? '' : ' lines-error'}` }, out.lines.join('\n')));
+      await loadStaff();
+    } catch (err) {
+      mount(result, h('div', { class: 'banner banner-error' }, message(err)));
+      await loadOwner();
+    }
+    button.removeAttribute('data-busy');
+  };
+  const n = plan.roles.length;
+  return section(
+    'Ready to activate',
+    h(
+      'p',
+      { class: 'muted small' },
+      `${plan.hired.join(', ') || 'nothing hired'} · ${n} role${n === 1 ? '' : 's'} · ${plan.replacing ? `replaces the lock of ${plan.replacing.slice(0, 10)}` : 'the first lock'}`,
+    ),
+    plan.units.length
+      ? h('div', { class: 'unit-changes' }, plan.units.map((u) => h('button', { type: 'button', class: 'chip', 'data-change': u.change, onclick: () => openUnit(u.ref) }, `${u.change} ${u.ref}`)))
+      : null,
+    requirementChanges(plan.requirements),
+    plan.waivers.length ? [h('h4', null, 'Waivers'), h('ul', { class: 'plain' }, plan.waivers.map((w) => h('li', null, w)))] : null,
+    h('h4', null, 'Roles'),
+    h('ul', { class: 'plain' }, plan.roles.map((r) => h('li', null, h('span', { class: 'mono' }, r.key), ` · ${r.professional}`))),
+    h(
+      'form',
+      {
+        class: 'confirm',
+        onsubmit: (e: Event) => {
+          e.preventDefault();
+          if (!button.disabled) void submit();
+        },
+      },
+      inputs.map(({ c, input }) =>
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, c.question, ' ', h('span', { class: 'muted' }, `Type "${c.word}" to confirm.`)), input),
+      ),
+      h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command('lore profile activate')),
+    ),
+    result,
+  );
+}
+
+function unitRow(u: StaffUnit): HTMLElement {
+  const last = u.reviews.at(-1);
+  return h(
+    'button',
+    { type: 'button', class: 'unit-row', onclick: () => openUnit(u.ref) },
+    h('div', { class: 'unit-top' }, h('span', { class: 'mono unit-ref' }, u.ref), h('span', { class: 'unit-title' }, u.title ?? ''), stateTag(u.state)),
+    h(
+      'div',
+      { class: 'unit-facts muted small' },
+      `${u.kind} · ${u.fromCatalog ? "LORE's catalog, unchanged" : 'written or adapted here'} · ${u.short}`,
+      last ? ` · reviewed by ${last.by}: ${last.verdict}` : '',
+    ),
+    u.why ? h('div', { class: 'unit-why small' }, u.why) : null,
+  );
+}
+
+function units(v: StaffView): HTMLElement | null {
+  if (!v.units.length) return null;
+  return section('Units', h('div', { class: 'unit-list' }, v.units.map(unitRow)));
+}
+
+function roles(v: StaffView): HTMLElement | null {
+  if (!v.lock) return null;
+  return section(
+    'Active staff',
+    h('p', { class: 'muted small' }, `${v.lock.where} · activated ${localStamp(v.lock.activated)} · ${v.lock.hired.join(', ') || 'nothing hired'} · ${v.lock.short}`),
+    v.roles.length
+      ? h(
+          'div',
+          { class: 'role-list' },
+          v.roles.map((r) =>
+            h(
+              'div',
+              { class: 'role-row' },
+              h('div', { class: 'unit-top' }, h('span', { class: 'mono' }, r.key), h('span', { class: 'muted' }, r.professional), r.flags.map((f) => h('span', { class: 'loosens' }, f))),
+              h(
+                'div',
+                { class: 'muted small' },
+                [r.scope.paths.length ? `paths ${r.scope.paths.join(', ')}` : '', r.scope.kinds.length ? `kinds ${r.scope.kinds.join(', ')}` : ''].filter(Boolean).join(' · ') || 'no scope',
+              ),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted' }, 'No roles.'),
+  );
+}
+
+function ledger(v: StaffView): HTMLElement | null {
+  if (!v.ledger) return null;
+  return section(
+    'Ledger',
+    h('p', { class: 'muted small' }, `${v.ledger.where} · ${v.ledger.entries} entr${v.ledger.entries === 1 ? 'y' : 'ies'} · ${v.ledger.intact ? 'history intact' : 'history changed'}`),
+    v.acts.length ? h('ul', { class: 'plain small' }, v.acts.map((a) => h('li', null, a))) : h('p', { class: 'muted small' }, 'No owner acts in the last 14 days.'),
+  );
+}
+
+// ── A unit's page ───────────────────────────────────────────────────
+
+/** One unit, in full: what approving it means, its reviews, requirements and document. `current` says whether the drawer still shows it. */
+export async function renderUnitPage(body: HTMLElement, ref: string, current: () => boolean) {
+  mount(body, h('p', { class: 'muted' }, 'Loading…'));
+  let d: StaffUnitDetail;
+  try {
+    d = await api.unit(ref);
+  } catch (err) {
+    if (current()) mount(body, h('div', { class: 'banner banner-error' }, message(err)));
+    return;
+  }
+  if (!current()) return;
+  const doc = h('div', { class: 'md' });
+  if (d.doc) doc.innerHTML = renderMarkdown(d.doc);
+  const list = (title: string, items: Child[]) => (items.length ? [h('h4', null, title), h('ul', { class: 'plain' }, items.map((i) => h('li', null, i)))] : null);
+  mount(
+    body,
+    h(
+      'div',
+      { class: 'unit-page' },
+      h('div', { class: 'jmeta' }, stateTag(d.state), h('span', { class: 'muted' }, `${d.kind} · ${d.title ?? ''}`)),
+      h(
+        'dl',
+        { class: 'facts' },
+        h('dt', null, 'digest'),
+        h('dd', { class: 'mono' }, d.digest),
+        h('dt', null, 'from'),
+        h('dd', null, d.fromCatalog ? `LORE's catalog, unchanged (${d.where})` : `written or adapted here (${d.where})`),
+        d.author ? [h('dt', null, 'drafted by'), h('dd', null, d.author)] : null,
+        d.extends.length ? [h('dt', null, 'extends'), h('dd', { class: 'mono' }, d.extends.join(' → '))] : null,
+        d.approved ? [h('dt', null, 'approved'), h('dd', null, localStamp(d.approved))] : null,
+      ),
+      approval(d, body, current),
+      section(
+        'Reviews',
+        d.reviews.length
+          ? h(
+              'ul',
+              { class: 'plain' },
+              d.reviews.map((r) => h('li', null, h('span', { class: 'verdict', 'data-verdict': r.verdict }, r.verdict), ` ${r.by} · ${localStamp(r.at)}`, r.note ? ` · ${r.note}` : '')),
+            )
+          : h('p', { class: 'muted small' }, d.fromCatalog ? "None needed: it's LORE's catalog copy, unchanged." : 'None of these files yet.'),
+        d.reviews.length > 1 ? h('p', { class: 'muted small' }, 'The latest review decides.') : null,
+      ),
+      d.compared ? section(`Against ${d.compared.with}, which the lock holds`, diffLines(d.compared.lines)) : null,
+      d.issues.length
+        ? h('div', { class: 'banner banner-error' }, h('ul', null, d.issues.map((i) => h('li', null, `${i.level}: ${i.message}${i.at ? ` (${i.at})` : ''}`))))
+        : null,
+      d.description ? h('p', null, d.description) : null,
+      d.limitations ? h('p', { class: 'hint hint-amber' }, `Limitations: ${d.limitations}`) : null,
+      section(
+        `Requirements (${d.requirements.length})`,
+        d.requirements.map((q) =>
+          h(
+            'div',
+            { class: 'req' },
+            h('div', { class: 'diff-id' }, h('span', { class: 'mono' }, q.id), level(q.level), q.waivable ? h('span', { class: 'muted small' }, 'waivable') : null),
+            h('p', null, q.text),
+            h(
+              'p',
+              { class: 'muted small' },
+              [q.check, q.basis, q.sources.length ? `sources: ${q.sources.join(', ')}` : '', q.args ? `args: ${Object.entries(q.args).map(([k, v]) => `${k} = ${v}`).join(', ')}` : '']
+                .filter(Boolean)
+                .join(' · '),
+            ),
+            q.conflicts.map((c) => h('p', { class: 'small hint-amber hint' }, `conflicts with ${c.with}: ${c.note}`)),
+          ),
+        ),
+        d.inherited.length ? [h('h4', null, `Inherited (${d.inherited.length})`), h('ul', { class: 'plain small' }, d.inherited.map((q) => h('li', null, level(q.level), ' ', h('span', { class: 'mono' }, q.id), ` from ${q.from}`)))] : null,
+      ),
+      list('Deliverables', d.deliverables.map((x) => [h('span', { class: 'mono' }, x.id), ` · ${x.text}`])),
+      list('Reviews of its work', d.workReviews.map((x) => [h('span', { class: 'mono' }, x.id), ` · by ${x.by === 'owner' ? 'the owner' : 'a peer'} · ${x.text}`])),
+      d.capabilities.length ? h('p', { class: 'small' }, `Needs: ${d.capabilities.join(', ')}`) : null,
+      list(
+        'Staff',
+        d.staff.map((s) => [h('span', { class: 'mono' }, s.role), ` · ${s.professional} · ${[s.paths.length ? `paths ${s.paths.join(', ')}` : '', s.kinds.length ? `kinds ${s.kinds.join(', ')}` : ''].filter(Boolean).join(' · ')}`]),
+      ),
+      list('Who reviews whom', d.reviewing.map((r) => `${r.by} reviews ${r.of}`)),
+      list('Signals (evidence for discovery, never for enforcement)', d.signals),
+      list('Requires', d.requires),
+      list('Conflicts', d.conflicts.map((c) => `${c.with}: ${c.note}`)),
+      list('Parameters', d.parameters.map((p) => [h('span', { class: 'mono' }, p.id), ` · ${p.bounds}${p.text ? ` · ${p.text}` : ''}`])),
+      list(
+        'Sources',
+        d.sources.map((s) => [
+          h('span', { class: 'mono' }, s.id),
+          ' · ',
+          s.url && /^https?:\/\//.test(s.url) ? h('a', { href: s.url, target: '_blank', rel: 'noreferrer' }, s.title) : s.title,
+          [s.publisher, s.version, s.published && `published ${s.published}`, s.retrieved && `read ${s.retrieved}`, s.path].filter(Boolean).map((x) => ` · ${x}`).join(''),
+        ]),
+      ),
+      d.doc ? section(d.docName, doc) : h('p', { class: 'muted' }, `No ${d.docName}.`),
+    ),
+  );
+}
+
+/** What approving this unit takes: the form in the paired tab, the command elsewhere, or why it waits. */
+function approval(d: StaffUnitDetail, body: HTMLElement, current: () => boolean): Child {
+  if (d.state === 'active') return h('p', { class: 'hint' }, 'Active: the lock holds it at this digest.');
+  if (d.state === 'approved') return h('p', { class: 'hint' }, `Approved ${localStamp(d.approved)}. Activating puts it to work.`);
+  if (!d.approvable) return d.why ? h('p', { class: 'hint hint-amber' }, d.why.replace(/^it /, 'It ')) : null;
+  const paired = state.owner.paired;
+  const result = h('div', { class: 'act-result' });
+  const input = h('input', {
+    class: 'mono',
+    placeholder: `type ${d.id}`,
+    autocomplete: 'off',
+    spellcheck: 'false',
+    disabled: !paired,
+    'aria-label': `Type ${d.id} to approve it`,
+    oninput: () => (button.disabled = input.value.trim() !== d.id),
+  });
+  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Approve');
+  const submit = async () => {
+    button.toggleAttribute('data-busy', true);
+    try {
+      const out = await api.approve(d.ref, d.digest, input.value);
+      if (out.ok) {
+        toast(`Approved ${d.ref}`);
+        await loadStaff();
+        if (current()) await renderUnitPage(body, d.ref, current);
+        return;
+      }
+      mount(result, h('pre', { class: 'lines lines-error' }, out.lines.join('\n')));
+    } catch (err) {
+      mount(result, h('div', { class: 'banner banner-error' }, message(err)));
+      await loadOwner();
+    }
+    button.removeAttribute('data-busy');
+  };
+  return h(
+    'form',
+    {
+      class: 'confirm approve',
+      onsubmit: (e: Event) => {
+        e.preventDefault();
+        if (!button.disabled) void submit();
+      },
+    },
+    h('p', null, `Ready for your approval${d.fromCatalog ? '' : ', after its review'}. Read what it asks of the agents below, then:`),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, `Approve ${d.ref} at ${d.short}? `, h('span', { class: 'muted' }, `Type "${d.id}" to approve it.`)), input),
+    h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command(`lore profile approve ${d.ref}`)),
+    result,
+  );
+}

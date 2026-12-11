@@ -20,7 +20,7 @@
 //   lore task       conflict <id> <a> <b> --note <text> --by <agent-id>|conflict <id> --settle <n> --note <text> --by owner
 //   lore task       close <id> --by <agent-id>|migrate <id> --by <agent-id>
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
-//   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground]
+//   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground | --owner]
 //   lore hud status [--repo <path>] [--data <dir>]
 //   lore hud stop   [--repo <path>] [--data <dir>]
 //   lore brief      [--repo <path>] [--data <dir>]
@@ -45,8 +45,11 @@
 // starts the HUD, and prints the brief.
 // `lore hud` runs the HUD in the background (one per repository) and opens
 // it; run again, it reopens the one already running. --foreground keeps it
-// in this terminal instead. --data keeps the board and settings in a folder
-// outside the repository, so the HUD only reads the repository.
+// in this terminal instead. --owner, in the owner's own terminal, runs the
+// owner HUD there: it takes over from a background HUD, and the browser tab
+// it opens can approve and activate profiles (hud/server/owner.ts). --data
+// keeps the board and settings in a folder outside the repository, so the
+// HUD only reads the repository.
 // The commands run from the prebuilt files in hud/dist (npm run build).
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -110,13 +113,17 @@ async function loadServer() {
   return import(built.href);
 }
 
-/** Open a page in the browser; false when BROWSER=none asks not to (the address is printed anyway). */
-function openBrowser(url) {
+/**
+ * Open a page in the browser; false when BROWSER=none asks not to (the
+ * address is printed anyway). A `secret` link (the owner HUD's) is never
+ * printed, not even when no browser opens.
+ */
+function openBrowser(url, { secret = false } = {}) {
   if (process.env.BROWSER === 'none') return false;
   const [cmd, cmdArgs] =
     process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
   const child = spawn(cmd, cmdArgs, { stdio: 'ignore', detached: true, windowsHide: true });
-  child.on('error', () => console.log(`Open ${url} in your browser.`));
+  child.on('error', () => console.log(secret ? "No browser opened, and the owner link is never printed: open the HUD's address yourself to read it, or fix the browser and press Enter." : `Open ${url} in your browser.`));
   child.unref();
   return true;
 }
@@ -145,12 +152,69 @@ async function describe(url) {
 async function foreground() {
   const { startHud } = await loadServer();
   const { repo, data } = target();
-  const hud = await startHud({ repo, data, port: portOption(), version, register: true }).catch((err) => fail(err.message));
+  const hud = await startHud({ repo, data, port: portOption(), version, register: true, packageDir: root }).catch((err) => fail(err.message));
   console.log(`LORE HUD · ${hud.config.repoName} → ${hud.url}   (pid ${process.pid}, started ${new Date().toISOString()})`);
   await describe(hud.url);
   console.log('Ctrl+C to stop.');
   if (!flag('--no-open')) openBrowser(hud.url);
   const stop = () => hud.close().then(() => process.exit(0));
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
+/**
+ * `lore hud --owner`: the owner HUD (docs/plans/profile-system.md, slice 7).
+ * It runs in this terminal, which must be a real one: that is what lets it
+ * act for the owner, just as `lore profile approve` needs one. It takes over
+ * from a background HUD, then opens a browser tab with a one-time link; that
+ * tab can approve and activate profiles until the HUD stops or Enter opens
+ * a new one. The link goes only to the browser, never to this terminal's
+ * output, which an editor's tools can read. Board, journals and everything
+ * else work as in any HUD, for agents too.
+ */
+async function ownerHud() {
+  if (!(process.stdin.isTTY && process.stdout.isTTY)) {
+    fail(
+      "--owner needs your own terminal: that's what lets this HUD approve and activate profiles for you, and this shell has none (an agent's shell never does). Owner: run `lore hud --owner` in a terminal of your own.",
+    );
+  }
+  const server = await loadServer();
+  const { repo, data } = target();
+  const found = await server.findHud({ repo, data }).catch((err) => fail(err.message));
+  if (found.live) {
+    await server.stopHud({ repo, data });
+    console.log(`Stopped the HUD that was running (pid ${found.live.pid}) so the owner HUD can take its place.`);
+  }
+  const at = (d) => d.toTimeString().slice(0, 8);
+  const desk = server.createOwnerDesk({
+    events: {
+      paired: (d) => console.log(`  ${at(d)}  a browser tab took the owner link: it can approve and activate for you`),
+      reused: (d) =>
+        console.log(
+          `  ⚠ ${at(d)}  the owner link was offered again after a tab had used it. If your browser says the link was already used, something else had it: press Enter for a new link (it ends that session), and check \`lore profile status\`.`,
+        ),
+      acted: (line, d) => console.log(`  ${at(d)}  ${line}`),
+    },
+  });
+  const hud = await server.startHud({ repo, data, port: portOption(), version, register: true, owner: desk, packageDir: root }).catch((err) => fail(err.message));
+  console.log(`LORE owner HUD · ${hud.config.repoName} → ${hud.url}   (pid ${process.pid}, in this terminal)`);
+  console.log('  The browser tab it opens can approve and activate profiles for you. Agents use this HUD as any other, without that.');
+  console.log('  Enter: open a new owner tab (the one before stops acting for you) · Ctrl+C: stop the owner HUD');
+  // One parameter only: on Windows, cmd's start reads & as a second command.
+  const openOwner = () => {
+    if (!openBrowser(`${hud.url}/?pair=${desk.mint()}`, { secret: true })) {
+      console.log('  BROWSER=none: the owner link only goes to a browser and is never printed. Unset BROWSER, then press Enter.');
+    }
+  };
+  if (flag('--no-open')) console.log('  --no-open: press Enter when you want the owner tab.');
+  else openOwner();
+  const { createInterface } = await import('node:readline');
+  createInterface({ input: process.stdin }).on('line', openOwner);
+  const stop = () =>
+    hud.close().then(() => {
+      console.log('Owner HUD stopped. Agents\' sessions start a background HUD again; `lore hud` starts one now.');
+      process.exit(0);
+    });
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 }
@@ -906,7 +970,10 @@ async function update() {
   // A running HUD still runs the old code: restart it on the new one.
   if (runtimeChanged && !flag('--dry-run')) {
     const { live } = await server.findHud({ repo }).catch(() => ({ live: null }));
-    if (live) {
+    const meta = live ? await server.getJson(`${live.url}/api/meta`).catch(() => null) : null;
+    if (live && meta?.owner) {
+      console.log(`The owner HUD (pid ${live.pid}) still runs the LORE it started with: Ctrl+C in its terminal, then \`lore hud --owner\`, restarts it on ${version}.`);
+    } else if (live) {
       await server.stopHud({ repo });
       const started = await startBackground({ repo, waitMs: 6000 }).catch(() => null);
       console.log(started?.live ? `HUD restarted on LORE ${version} → ${started.live.url}` : 'HUD stopped; `lore hud` starts it again.');
@@ -1001,6 +1068,7 @@ const USAGE = `lore ${version}
                   · the owner, at a terminal: rescope <id> [--drop <roles>] --by owner · conflict <id> --settle <n> --note <decision> --by owner
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
+  lore hud --owner  the owner, in your own terminal: run the HUD here, with a browser tab that can approve and activate profiles
   lore hud status say whether this repository's HUD is running, and where
   lore hud stop   stop it
   lore brief      print the board summary for an agent
@@ -1016,7 +1084,8 @@ const USAGE = `lore ${version}
   --data <dir>   keep the board and settings outside the repository (default <main checkout>/.lore)
   --port <n>     exact port (default: the repository's own stable port)
   --no-open      don't open the browser · init: don't start and open the HUD at the end (sessions start it)
-  --foreground   keep the HUD in this terminal (Ctrl+C stops it)`;
+  --foreground   keep the HUD in this terminal (Ctrl+C stops it)
+  --owner        hud: the owner HUD, in your own terminal (Ctrl+C stops it; Enter opens a new owner tab)`;
 
 if (command === 'init' || command === 'sync') {
   await install(command === 'sync');
@@ -1043,7 +1112,7 @@ if (command === 'init' || command === 'sync') {
 } else if (command === 'hud' && sub === 'stop') {
   await stop();
 } else if (command === 'hud') {
-  await (flag('--foreground') ? foreground() : background());
+  await (flag('--owner') ? ownerHud() : flag('--foreground') ? foreground() : background());
 } else if (command === 'brief') {
   const { brief } = await loadServer();
   // A brief must never block a session: report and exit 0.

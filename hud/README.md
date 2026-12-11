@@ -8,6 +8,7 @@ live.
 
 ```
 lore hud          start it in the background and open it (or reopen the one already running)
+lore hud --owner  the owner HUD, in your own terminal: its tab can approve and activate profiles
 lore hud status   is it running, and where
 lore hud stop     stop it
 lore brief        the board in a few lines, for an agent's session start
@@ -58,6 +59,8 @@ without adding anything to it.
 | Journals | `<repo>/.research/*.md` | Read only; the HUD never edits a journal. |
 | Policies | `lore/policies/`, else `policies/` | Names for the journal policy tags; `research-policy.md` reads as `research`. |
 | GitHub | `gh` CLI, if installed and logged in | Open PRs and issues, recent merges, the latest release. Optional. |
+| Staff | `lore/profiles/` (project.json, lock.json, ledger.jsonl, the units), LORE's catalog | Read on each request. The owner HUD's two acts append to the ledger and write the lock, as `lore profile approve` and `activate` do. |
+| Tasks | `<data>/tasks/*.json` | Read only: the card drawer shows a linked card's task. Only `lore task` writes them. |
 
 ## On the page
 
@@ -93,6 +96,16 @@ without adding anything to it.
   filter the list.
 - **GitHub.** Open PRs and issues, recent merges. Without `gh` or a
   GitHub remote, the panel says why and everything else works.
+- **Staff.** What `lore/profiles/project.json` hires and the lock holds:
+  each unit with where it stands (active, approved, ready for the owner,
+  waiting, and why), its reviews, and a page with its requirements, what
+  it inherits, its sources and its role document. Activating shows the
+  requirement diff, by id and with each requirement's text, and marks
+  what it lets go of. The count beside *Staff* is what waits for the
+  owner.
+- **A card's task.** A card linked to a task (`lore task open --card`)
+  shows it in the drawer: its roles, each item with its status and
+  evidence, and what else keeps it open.
 
 ## API
 
@@ -109,7 +122,13 @@ JSON over loopback; POST bodies must be `application/json`.
 | `POST /api/board/inbox` `{ key, dismissed }` | dismiss or restore an Inbox item (`*` restores all) |
 | `GET /api/journals`, `GET /api/journal?file=` | journal summaries; one journal's text |
 | `GET /api/repo` | GitHub and git state (`?force` skips the one-minute cache) |
-| `GET /api/events` | Server-Sent Events: `board`, `journals` when files change on disk |
+| `GET /api/staff`, `GET /api/staff/unit?ref=` | the hired staff; one unit in full |
+| `GET /api/tasks?card=` | the tasks linked to a card |
+| `GET /api/owner` | `{ desk, paired }`: is this the owner HUD, and is this tab the one it paired |
+| `POST /api/owner/pair` `{ pass }` | owner HUD only: trade the one-time pass for this tab's session |
+| `POST /api/staff/approve` `{ ref, digest, typed }` | owner HUD's paired tab only: approve one unit at the digest shown, its id typed |
+| `POST /api/staff/activate` `{ key, answers }` | owner HUD's paired tab only: activate the plan shown (`key`), with `activate` (and `loosen`) typed |
+| `GET /api/events` | Server-Sent Events: `board`, `journals`, `staff`, `tasks` when files change on disk |
 
 Every board change re-reads the file first and writes atomically, so an
 agent's edit made in between is never lost. A board file that is not
@@ -121,6 +140,18 @@ The server binds to 127.0.0.1 and answers only requests addressed to
 loopback by name or address, which stops DNS-rebinding pages. It refuses
 cross-origin requests and non-JSON POSTs, reads journals only from the
 journals folder, and serves the page only from its own build.
+
+Anything on this computer can call the API, agents included, so the
+board is open to them by design. The owner's two acts are not. Only a
+HUD whose own process runs at a real terminal (`lore hud --owner`) takes
+them, and only from the tab it paired: the CLI opens that tab with a
+one-time pass, never printed, which the page trades for a session kept in
+the tab's `sessionStorage` and sent as `X-Lore-Owner`. One tab holds it at
+a time. A background HUD has no owner at all. A program that reads the
+pass from the browser's launch command in that moment, or drives your
+browser, isn't stopped; your tab is then refused the link and the
+terminal says so, and every act is in the ledger (`via: hud`) and the next
+agent brief.
 
 ## Development
 

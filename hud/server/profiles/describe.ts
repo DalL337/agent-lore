@@ -44,7 +44,7 @@ export function describeList(set: UnitSet, labels: Labels): string[] {
   return lines;
 }
 
-function bounds(p: Parameter): string {
+export function bounds(p: Parameter): string {
   const parts: string[] = [p.type];
   if (p.min !== undefined || p.max !== undefined) parts.push(`${p.min ?? '…'} to ${p.max ?? '…'}`);
   if (p.values) parts.push(p.values.join(' | '));

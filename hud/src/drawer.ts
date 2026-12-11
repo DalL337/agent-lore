@@ -1,5 +1,5 @@
-// Right-hand drawer: the Journals and GitHub panels, the journal reader, and
-// the card editor. It is a stack — a panel, then a journal opened from it,
+// Right-hand drawer: the Journals, GitHub and Staff panels, the journal
+// reader, a unit's page, and the card editor (with the card's task). It is a stack — a panel, then a journal opened from it,
 // then a card opened from that — with a back step, and it starts below the
 // top bar so the nav and counts stay reachable while it is open.
 //
@@ -15,17 +15,22 @@ import { ago, h, localStamp, mount, type Child } from './dom.ts';
 import { renderGithub } from './github.ts';
 import { renderJournals } from './journals.ts';
 import { renderMarkdown } from './markdown.ts';
+import { renderStaff, renderUnitPage } from './staff.ts';
 import { cardsForJournal, journal, journalPrs, journalsDir, rerender, state, writePref } from './state.ts';
+import { taskSection } from './tasks.ts';
 
-export type Panel = 'journals' | 'github';
+export type Panel = 'journals' | 'github' | 'staff';
+export const PANELS: readonly Panel[] = ['journals', 'github', 'staff'];
 
 type Entry =
   | { kind: 'journals' }
   | { kind: 'github' }
+  | { kind: 'staff' }
   | { kind: 'journal'; file: string }
+  | { kind: 'unit'; ref: string }
   | { kind: 'card'; card: Card | null; column?: string };
 
-const PANEL_TITLE: Record<Panel, string> = { journals: 'Journals', github: 'GitHub' };
+const PANEL_TITLE: Record<Panel, string> = { journals: 'Journals', github: 'GitHub', staff: 'Staff' };
 /** Below this width the drawer overlays whatever the setting says. */
 const PUSH_MIN_WIDTH = 1200;
 
@@ -41,10 +46,13 @@ const wide = window.matchMedia(`(min-width: ${PUSH_MIN_WIDTH}px)`);
 const panels: Record<Panel, HTMLElement> = {
   journals: h('div', { class: 'panel-body' }),
   github: h('div', { class: 'panel-body' }),
+  staff: h('div', { class: 'panel-body' }),
 };
 
 const top = () => stack[stack.length - 1];
-const isPanel = (e: Entry | undefined): e is { kind: Panel } => e?.kind === 'journals' || e?.kind === 'github';
+const isPanel = (e: Entry | undefined): e is { kind: Panel } => e?.kind === 'journals' || e?.kind === 'github' || e?.kind === 'staff';
+/** The open card's task section, refreshed when a task record changes. */
+let cardTasks: { refresh(): Promise<void> } | null = null;
 
 /** The panel the drawer is showing at its root, if it is open on one. */
 export const openPanelName = (): Panel | null => (drawer?.classList.contains('open') && isPanel(stack[0]) ? stack[0].kind : null);
@@ -108,9 +116,12 @@ function entryTitle(e: Entry): Child {
   switch (e.kind) {
     case 'journals':
     case 'github':
+    case 'staff':
       return PANEL_TITLE[e.kind];
     case 'journal':
       return h('span', { class: 'mono' }, e.file);
+    case 'unit':
+      return h('span', { class: 'mono' }, e.ref);
     case 'card':
       return e.card ? 'Edit card' : 'New card';
   }
@@ -119,6 +130,7 @@ function entryTitle(e: Entry): Child {
 function backLabel(e: Entry): string {
   if (isPanel(e)) return PANEL_TITLE[e.kind];
   if (e.kind === 'journal') return 'Journal';
+  if (e.kind === 'unit') return 'Unit';
   return 'Card';
 }
 
@@ -133,7 +145,8 @@ function renderHead() {
     modeSwitch(),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', title: 'Close', onclick: closeDrawer }, '×'),
   );
-  drawer!.setAttribute('aria-label', typeof entryTitle(top()) === 'string' ? (entryTitle(top()) as string) : 'Journal');
+  const title = entryTitle(top());
+  drawer!.setAttribute('aria-label', typeof title === 'string' ? title : top().kind === 'unit' ? 'Unit' : 'Journal');
 }
 
 /** Mirror the open panel in the query string so a refresh reopens it. */
@@ -157,6 +170,7 @@ function show() {
   drawer!.setAttribute('aria-hidden', 'false');
   const entry = top();
   renderHead();
+  cardTasks = null;
   switch (entry.kind) {
     case 'journals':
       renderJournals(panels.journals);
@@ -166,8 +180,15 @@ function show() {
       renderGithub(panels.github);
       mount(bodyEl, panels.github);
       break;
+    case 'staff':
+      renderStaff(panels.staff);
+      mount(bodyEl, panels.staff);
+      break;
     case 'journal':
       void renderReader(entry.file);
+      break;
+    case 'unit':
+      void renderUnitPage(bodyEl, entry.ref, () => top() === entry && !!drawer?.classList.contains('open'));
       break;
     case 'card':
       renderEditor(entry.card, entry.column);
@@ -209,12 +230,26 @@ export function closeDrawer() {
   rerender();
 }
 
-/** Keep an open panel live as the board, journals, and GitHub data change. */
+/** Keep an open panel live as the board, journals, GitHub and staff data change. */
 export function renderDrawer() {
   const entry = top();
   if (!drawer?.classList.contains('open') || !isPanel(entry)) return;
   if (entry.kind === 'journals') renderJournals(panels.journals);
+  else if (entry.kind === 'staff') renderStaff(panels.staff);
   else renderGithub(panels.github);
+}
+
+/** A unit's page: from the Staff panel, or from the activation's list of units. */
+export function openUnit(ref: string) {
+  const current = top();
+  if (current?.kind === 'unit' && drawer?.classList.contains('open')) stack.pop();
+  stack.push({ kind: 'unit', ref });
+  show();
+}
+
+/** A task record changed on disk: the open card's task section reads it again. */
+export function refreshCardTasks() {
+  void cardTasks?.refresh();
 }
 
 // ── Card editor ──────────────────────────────────────────────────────────
@@ -399,7 +434,9 @@ function renderEditor(card: Card | null, column?: string) {
     card?.updated ? h('p', { class: 'muted small' }, `Created ${card.created ?? '—'} · updated ${card.updated} · id ${card.id}`) : null,
   );
 
-  mount(bodyEl, form);
+  const tasks = card ? taskSection(card.id) : null;
+  cardTasks = tasks;
+  mount(bodyEl, form, tasks?.el);
   title.focus();
 }
 

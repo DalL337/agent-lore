@@ -327,7 +327,7 @@ function scopeHits(role: LockRole, paths: string[], kind: string | undefined): s
 }
 
 /** A role as people name it: its name, or its key when two profiles on the task use the name. */
-function labeller(keys: string[]): (key: string) => string {
+export function labeller(keys: string[]): (key: string) => string {
   const name = (key: string) => key.slice(key.indexOf('#') + 1);
   const count = new Map<string, number>();
   for (const k of keys) count.set(name(k), (count.get(name(k)) ?? 0) + 1);
@@ -499,7 +499,7 @@ function compose(staff: Staff, scope: Scope, by: string, earlier: TaskItem[] = [
 }
 
 /** A pinned block, as a reason. */
-function sayBlock(b: string): string {
+export function sayBlock(b: string): string {
   const [kind, ...rest] = b.split(':');
   const what = rest.join(':');
   if (kind === 'changed') return `${what} changed since the owner approved it`;
