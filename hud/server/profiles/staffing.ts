@@ -23,7 +23,7 @@ import path from 'node:path';
 import { normalizeText } from './digest.ts';
 import { globMatcher, literalGlob } from './glob.ts';
 import { suspensions } from './ledger.ts';
-import { lockStatus } from './lock.ts';
+import { lockStatus, OWNER_HUD } from './lock.ts';
 import { emptyConfig, PROJECT_FILE, readProject, type ProjectFile } from './project.ts';
 import { resolve } from './resolve.ts';
 import { compareVersions, ok, order, REF, SCHEMA, UNIT_ID, type Profile, type Signal, type Unit } from './schema.ts';
@@ -308,7 +308,7 @@ export function hireHint(s: Staffing): string | null {
   if (!hireChoices(s).length) return null;
   const ready = s.recommended.filter((c) => !c.blocked.length).map((c) => c.ref.split('@')[0]);
   if (!ready.length) return null;
-  return `  Nothing hired: \`lore init --profiles ${ready.join(',')}\` selects ${ready.length === 1 ? 'it' : 'them'}, and the owner approves at a terminal; \`--core-only\` says no.`;
+  return `  Nothing hired: \`lore init --profiles ${ready.join(',')}\` selects ${ready.length === 1 ? 'it' : 'them'}, and the owner approves at a terminal or in ${OWNER_HUD}; \`--core-only\` says no.`;
 }
 
 // ── Choosing ────────────────────────────────────────────────────────

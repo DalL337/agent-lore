@@ -41,6 +41,7 @@ import {
   lockDigest,
   lockFrom,
   lockStatus,
+  OWNER_HUD,
   sameStaff,
   writeLock,
   type Lock,
@@ -106,7 +107,7 @@ function stateOf(set: RepoUnits): State {
 function refuse(lines: string[], what: string, command: string, hud?: 'approve' | 'activate'): Outcome {
   lines.push(
     '',
-    `${what} changes what this project's agents work under, so only the owner can do it, at a terminal. This shell has no terminal (an agent's shell never does), so LORE didn't.`,
+    `${what} changes what this project's agents work under, so only the owner can do it, at a terminal${hud ? ' or in the owner HUD' : ''}. This shell has no terminal (an agent's shell never does), so LORE didn't.`,
     `Owner: run \`${command}\` in your own terminal.${hud ? ` Or run \`lore hud --owner\` there, and ${hud} in the browser tab it opens.` : ''}`,
   );
   return { lines, ok: false };
@@ -273,7 +274,7 @@ export async function review(act: Act, query: string, opts: { by?: string; verdi
   lines.push(`Recorded in ${s.ledger.where}: ${opts.by} · ${opts.verdict}${opts.note ? ` · ${opts.note}` : ''}`);
   lines.push(
     opts.verdict === 'pass'
-      ? `Next: the owner approves it at a terminal (\`lore profile approve ${unit.ref}\`).`
+      ? `Next: the owner approves it: \`lore profile approve ${unit.ref}\` at a terminal, or in ${OWNER_HUD}.`
       : 'Next: whoever adapts it makes the changes; the new version of the files needs a review of its own.',
   );
   return { ok: true, lines };
@@ -312,7 +313,7 @@ export async function approve(act: Act, queries: string[]): Promise<Outcome> {
     if (!s.project.exists) return { ok: true, lines: [`Nothing to approve: ${s.project.where} doesn't hire anything yet.`] };
     const res = resolve(set, s.project);
     targets = res.units.map((u) => set.find(u.ref)!).filter((u) => u && !approvalOf(s.ledger, u.digest));
-    if (!targets.length) return { ok: true, lines: [`Everything ${s.project.where} hires is approved at its current digest${s.status.file.lock ? '' : ': `lore profile activate` puts it to work'}.`] };
+    if (!targets.length) return { ok: true, lines: [`Everything ${s.project.where} hires is approved at its current digest${s.status.file.lock ? '' : `: the owner puts it to work with \`lore profile activate\` at a terminal, or in ${OWNER_HUD}`}.`] };
     lines.push(`What ${s.project.where} hires and the owner hasn't approved at its current digest:`);
   }
   const ready: Unit[] = [];
@@ -403,7 +404,9 @@ function prepareActivation(set: RepoUnits, s: State, at: string): ActivationPlan
         'Not every unit it needs can be activated yet:',
         ...need.unapproved.map((u) => `  ✗ ${u.ref} isn't approved at ${shortDigest(u.digest)}`),
         ...need.suspended.map(suspendedLine),
-        ...(need.unapproved.length ? ['The owner approves them first: `lore profile approve` (the units written or adapted here need an independent review before that).'] : []),
+        ...(need.unapproved.length
+          ? [`The owner approves them first: \`lore profile approve\` at a terminal, or in ${OWNER_HUD}. The units written or adapted here need an independent review before that.`]
+          : []),
       ],
     };
   }
@@ -690,7 +693,12 @@ interface Waiting {
   ready: boolean;
 }
 
-function waitingFor(set: RepoUnits, s: State): Waiting {
+/**
+ * What waits for the owner. With `where`, it also says where the owner acts
+ * (a terminal, or the owner HUD), for `lore profile status`; `lore init`
+ * leaves that out, as it closes with a line of its own saying both.
+ */
+function waitingFor(set: RepoUnits, s: State, where = false): Waiting {
   const lock = s.status.file.lock;
   const out: Waiting = { hired: s.project.config?.profiles ?? [], lines: [], changed: false, ready: false };
   if (!s.project.exists || !s.project.config) return out;
@@ -699,12 +707,20 @@ function waitingFor(set: RepoUnits, s: State): Waiting {
   const pending = need.unapproved.filter((u) => !lock?.units.some((l) => l.ref === u.ref && l.digest === u.digest));
   if (pending.length) {
     out.lines.push(`Waiting for the owner's approval (${s.project.where} hires them):`);
-    for (const u of pending) out.lines.push(`  ${u.ref} · ${shortDigest(u.digest)} · ${blockedApproval(set, s.ledger, u) ?? 'ready: `lore profile approve`'}`);
+    const blocked = pending.map((u) => blockedApproval(set, s.ledger, u));
+    pending.forEach((u, i) => out.lines.push(`  ${u.ref} · ${shortDigest(u.digest)} · ${blocked[i] ?? 'ready: `lore profile approve`'}`));
+    if (where && blocked.some((b) => b === null)) out.lines.push(`The owner approves at a terminal, or in ${OWNER_HUD}.`);
   }
   out.ready = res.clean && !pending.length && !need.suspended.length;
   out.changed = !lock || !sameStaff(lock, lockFrom(res, new Map(res.units.map((u) => [u.digest, approvalOf(s.ledger, u.digest)?.hash ?? ''])), lock.activated));
   if (out.changed) {
-    if (out.ready) out.lines.push(`Ready to activate: what ${s.project.where} hires is approved (\`lore profile activate\`, the owner, at a terminal).`);
+    if (out.ready) {
+      out.lines.push(
+        where
+          ? `Ready to activate: what ${s.project.where} hires is approved. The owner activates: \`lore profile activate\` at a terminal, or in ${OWNER_HUD}.`
+          : `Ready to activate: what ${s.project.where} hires is approved.`,
+      );
+    }
     else if (!res.clean) out.lines.push(`${s.project.where} doesn't resolve cleanly: \`lore profile resolve\` shows why.`);
   }
   return out;
@@ -732,7 +748,7 @@ export function describeStatus(set: RepoUnits, now = new Date()): Outcome {
       lines.push(`  ${u.ref} · ${shortDigest(u.digest)}${c ? (c.now ? ` · now ${shortDigest(c.now)}, changed since approval` : ' · files gone') : ''}${held.has(u.ref) ? ' · suspended' : ''}`);
     }
   }
-  lines.push(...waitingFor(set, s).lines);
+  lines.push(...waitingFor(set, s, true).lines);
   const held = suspensions(ledger);
   const elsewhere = [...held.values()].filter((h) => !lock?.units.some((u) => u.ref === h.ref));
   for (const h of elsewhere) lines.push(`Suspended: ${h.ref} (${h.at.slice(0, 10)}, ${h.by}${h.note ? `: ${h.note}` : ''})`);

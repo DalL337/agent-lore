@@ -20,9 +20,13 @@ override the policies above them (LORE.md §1).
 - **The owner, at a terminal,** approves, activates, removes, rolls back,
   lifts a suspension, switches an upgrade, drops a role from a task,
   settles a conflict, and grants waivers in `lore/profiles/project.json`.
-  These commands refuse an agent's shell on purpose. An agent never looks
-  for a way around that check: it shows the owner what they are deciding,
-  and gives them the command.
+  Approving and activating can also be done in the owner HUD, which the
+  owner starts from their own terminal with `lore hud --owner`. These acts
+  refuse an agent's shell on purpose. An agent never looks for a way around
+  that check: it shows the owner what they are deciding and where to decide
+  it (the command, or the owner HUD for approving and activating). An
+  owner's "yes" in chat is their decision, not the act: the owner still
+  takes it there.
 - **A project hires profiles, never professionals directly,** even for a
   single role. A profile is a unit, so its staffing leaves the trail a
   settings file would skip: sources, review, approval, and the ledger.
@@ -37,8 +41,8 @@ override the policies above them (LORE.md §1).
    staff and reviews, its gaps, its limitations, and what is left to
    decide. "Core only" is always a valid answer.
 3. The owner chooses. The choice is a plan change to
-   `lore/profiles/project.json`; approval and activation follow at the
-   owner's terminal.
+   `lore/profiles/project.json`; the owner then approves and activates, at
+   a terminal or in the owner HUD.
 4. When nothing fits the work, say so. The owner can stay on core rules,
    hire a base professional through the closest profile, or ask for a new
    profile (§3).
@@ -103,8 +107,9 @@ procedure follows the research arm of `lore/policies/tooling.md` §1.
    pass|changes`. The author can't review their own draft, and a sub-agent
    reviews under its parent's identity, so its review doesn't count. Any
    edit after a review changes the unit's digest and needs a new review.
-7. **The owner approves and activates** at a terminal. Give them a short
-   summary: what the unit adds, its sources, and what remains open.
+7. **The owner approves and activates,** at a terminal or in the owner
+   HUD. Give them a short summary: what the unit adds, its sources, and
+   what remains open.
 8. **Respect privacy.** Research queries name the domain, never the
    project. No private code, names, or paths go to outside services.
 

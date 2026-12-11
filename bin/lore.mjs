@@ -493,7 +493,7 @@ async function ownerStaffing(server, main, hired) {
   if (!gate.terminal || flag('--yes')) {
     console.log(`Staffing: ${hired.join(', ')} selected, waiting for the owner. Until it's approved and activated, work runs on LORE's core rules.`);
     for (const line of server.awaitingOwner(load()).lines) console.log(line);
-    console.log('Owner, at a terminal: `lore profile approve`, then `lore profile activate`.');
+    console.log('Owner: `lore profile approve`, then `lore profile activate`, at a terminal. Or both in the owner HUD (`lore hud --owner`).');
     return;
   }
   const approved = await server.approve({ set: load(), gate }, []);
@@ -1056,6 +1056,7 @@ const USAGE = `lore ${version}
                   · review <id> --by <agent-id> --verdict pass|changes · suspend <id> --by <agent-id> --reason <text>
                   · upgrade <profile> [--to <version>]: the requirement diff (the owner switches project.json at a terminal)
                   · the owner, at a terminal: approve [<id>…] · activate · remove <profile> · rollback [<digest>] · unsuspend <id>
+                    (approve and activate also in the owner HUD: lore hud --owner)
   lore task       the hired staff applied to one piece of work (records in .lore/tasks/, private)
                   · open [<id>] --paths <globs> [--kind <k>] [--add <roles>] [--card <card-id>] --by <agent-id>: what applies, and the claim suffix
                   · show [<id>]: every task, or one with each item's text and status
