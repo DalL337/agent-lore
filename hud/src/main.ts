@@ -137,7 +137,7 @@ function renderNav() {
     ),
     link('journals', 'Journals', badge(journalsOpen, 'pulse', `${journalsOpen} open`), badge(stale, 'amber', `${stale} stale`)),
     link('github', 'GitHub', badge(prs, undefined, `${prs} open PRs`)),
-    link('staff', 'Staff', badge(staffAttention(), 'pulse', 'waiting for you: units to approve, or a staff to activate')),
+    link('staff', 'Staff', badge(staffAttention(), 'pulse', 'waiting for you: units to approve, a staff to activate, or proposed professionals to choose')),
   );
 }
 

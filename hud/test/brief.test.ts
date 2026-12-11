@@ -4,7 +4,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { brief } from '../server/main.ts';
+import { createBoardStore } from '../server/board.ts';
 import { activate, approve, suspend, type Gate } from '../server/profiles/lifecycle.ts';
+import { applyProposal, chooseProfessional, recordProposal } from '../server/profiles/proposals.ts';
 import { loadUnits } from '../server/profiles/units.ts';
 import { cleanup, demoRepo, emptyRepo } from './helpers.ts';
 import { RESERVED, units } from './profile-fixtures.ts';
@@ -67,4 +69,24 @@ test('brief names the hired staff, drift, suspensions and the owner’s recent a
   const drifted = await brief({ repo: dir });
   assert.match(drifted, /^⚠ Staff: 1 problem, the first: tester@1\.0\.0 changed since the owner approved it .*\(`lore check` lists them\)\./m);
   assert.match(drifted, /^⚠ Suspended: tester@1\.0\.0 \(Its evidence step leaks a token\.\): its roles are blocked\.$/m);
+});
+
+test('brief names a staff proposal waiting for the owner, then the hires to apply, then nothing', async () => {
+  const dir = await demoRepo();
+  const data = path.join(dir, '.lore');
+  await mkdir(data, { recursive: true });
+  const proposal = {
+    kind: { name: 'A web service', evidence: ['lore/'] },
+    professionals: [
+      { id: 'qa', title: 'QA', from: 'write', why: 'It has tests.', evidence: ['lore/'] },
+      { id: 'sre', title: 'SRE', from: 'write', why: 'It runs in production.', evidence: ['lore/'] },
+    ],
+  };
+  assert.equal(recordProposal(data, dir, proposal, 'claude-a').ok, true);
+  assert.match(await brief({ repo: dir }), /^Proposed staff \(A web service\): 2 of 2 still to choose\. The owner chooses in the HUD's Staff panel, or tells you and you record it \(`lore probe show`\)\.$/m);
+  chooseProfessional(data, 'qa', 'hire', 'claude-a');
+  chooseProfessional(data, 'sre', 'later', 'claude-a');
+  assert.match(await brief({ repo: dir }), /^Proposed staff: the owner chose 1 to hire\. `lore probe apply --by <your id>` adds their cards to the board\.$/m);
+  await applyProposal(data, createBoardStore(path.join(data, 'board.json')), 'claude-a');
+  assert.doesNotMatch(await brief({ repo: dir }), /Proposed staff/);
 });

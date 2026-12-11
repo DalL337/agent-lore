@@ -9,7 +9,7 @@
 // gives the commands the owner runs at a terminal. Agents can read all of
 // it; none of it acts for them.
 
-import type { DiffLine, Led, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
+import type { DiffLine, Led, Proposal, ProposalChoice, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
 import { toast } from './actions.ts';
 import { api, ownerSession, setOwnerSession } from './api.ts';
 import { h, localStamp, mount, type Child } from './dom.ts';
@@ -82,12 +82,14 @@ export async function pairFromUrl(): Promise<boolean> {
   return true;
 }
 
-/** Units waiting on the owner, and a staff ready to activate: the nav's count. */
+/** Units waiting on the owner, a staff ready to activate, and proposed professionals not chosen yet: the nav's count. */
 export function staffAttention(): number {
   const v = state.staff;
   if (!v) return 0;
-  return v.units.filter((u) => u.state === 'ready').length + (v.activation.state === 'ready' ? 1 : 0);
+  return v.units.filter((u) => u.state === 'ready').length + (v.activation.state === 'ready' ? 1 : 0) + (v.proposal ? unchosen(v.proposal) : 0);
 }
+
+const unchosen = (p: Proposal) => p.professionals.filter((x) => !p.choices[x.id]).length;
 
 // ── Small parts ─────────────────────────────────────────────────────
 
@@ -192,7 +194,15 @@ export function renderStaff(el: HTMLElement) {
     state.staffError ? h('div', { class: 'banner banner-error' }, `lore/profiles/: ${state.staffError}`) : null,
     // What's actionable first: activating, when it's the one step left; otherwise the units to approve.
     v
-      ? [problems(v), ...(v.activation.state === 'ready' ? [activation(v), units(v)] : [units(v), activation(v)]), roles(v), ledger(v)]
+      ? [
+          problems(v),
+          // A proposal still waiting for choices comes before the rest; a settled one stays below, for reference.
+          v.proposal && unchosen(v.proposal) ? proposal(v.proposal) : null,
+          ...(v.activation.state === 'ready' ? [activation(v), units(v)] : [units(v), activation(v)]),
+          roles(v),
+          v.proposal && !unchosen(v.proposal) ? proposal(v.proposal) : null,
+          ledger(v),
+        ]
       : state.staffError
         ? null
         : h('p', { class: 'muted' }, 'Loading…'),
@@ -220,7 +230,13 @@ function activation(v: StaffView): HTMLElement {
     return section(
       'Hired',
       h('p', { class: 'muted' }, `Nothing is hired: ${v.project.where} ${v.project.exists ? 'hires no profile' : "doesn't exist yet"}, so this project's agents work under core rules alone.`),
-      h('p', { class: 'muted small' }, 'An agent can recommend profiles from what this repository holds, or name one:'),
+      h(
+        'p',
+        { class: 'muted small' },
+        v.proposal
+          ? 'Choose from the proposed staff, or name a profile from the catalog:'
+          : "Ask an agent to probe this repository and propose the professionals its work could use (it runs `lore probe`), or name a profile from the catalog:",
+      ),
       command('lore init --profiles game'),
     );
   }
@@ -307,6 +323,85 @@ function activationForm(plan: StaffActivation): HTMLElement {
       h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command('lore profile activate')),
     ),
     result,
+  );
+}
+
+// ── Proposed staff (the probe) ──────────────────────────────────────
+
+const CHOICE_LABEL: Record<ProposalChoice, string> = { hire: 'Hire', rules: 'Keep to my rules', later: 'Not now' };
+const CHOICE_HINT: Record<ProposalChoice, string> = {
+  hire: 'Hire it: its research and its draft start when you ask, and nothing applies until you approve and activate',
+  rules: "Keep to the repository's own rules for this discipline: no professional for it",
+  later: 'Not now: nothing is hired for it, and a later probe can offer it again',
+};
+const FROM_LABEL = (x: Proposal['professionals'][number]) =>
+  x.from === 'catalog' ? `in LORE's catalog: ${x.ref}` : x.from === 'base' ? `specializes ${x.ref}` : 'to write for this repository';
+
+/**
+ * What an agent made of `lore probe`: the kind of repository and every
+ * discipline its work touches, each with its evidence and what the
+ * repository's own rules already cover. Choosing isn't an owner-gated act,
+ * since nothing becomes active, so any tab can choose.
+ */
+function proposal(p: Proposal): HTMLElement {
+  const left = unchosen(p);
+  const hired = p.professionals.filter((x) => p.choices[x.id]?.choice === 'hire');
+  const choose = async (id: string, choice: ProposalChoice, row: HTMLElement) => {
+    row.toggleAttribute('data-busy', true);
+    try {
+      await api.choose(id, choice);
+      await loadStaff();
+    } catch (err) {
+      toast(message(err));
+      row.removeAttribute('data-busy');
+    }
+  };
+  const evidence = (paths: string[]) => paths.map((e, i) => [i ? ', ' : '', h('span', { class: 'mono' }, e)]);
+  return section(
+    'Proposed staff',
+    h('p', null, h('strong', null, p.kind.name), h('span', { class: 'muted small' }, ` · an agent's reading of the repository (${p.by}, ${localStamp(p.at)}): evidence, not fact`)),
+    h('p', { class: 'muted small' }, 'Evidence: ', evidence(p.kind.evidence)),
+    h(
+      'div',
+      { class: 'unit-list' },
+      p.professionals.map((x) => {
+        const chosen = p.choices[x.id]?.choice;
+        const row: HTMLElement = h(
+          'div',
+          { class: 'role-row proposal-row', 'data-choice': chosen ?? null },
+          h('div', { class: 'unit-top' }, h('span', { class: 'unit-title' }, x.title), h('span', { class: 'muted small' }, FROM_LABEL(x))),
+          h('div', { class: 'unit-why small' }, x.why),
+          h('div', { class: 'muted small' }, 'Evidence: ', evidence(x.evidence)),
+          x.covered ? h('div', { class: 'small hint' }, `Your rules already cover: ${x.covered}`) : null,
+          x.paths?.length ? h('div', { class: 'muted small' }, 'Scope: ', evidence(x.paths)) : null,
+          h(
+            'div',
+            { class: 'choices', role: 'group', 'aria-label': `Your choice for ${x.title}` },
+            (Object.keys(CHOICE_LABEL) as ProposalChoice[]).map((c) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: `pill${chosen === c ? ' pill-primary' : ''}`,
+                  'aria-pressed': chosen === c ? 'true' : 'false',
+                  title: CHOICE_HINT[c],
+                  onclick: () => (chosen === c ? undefined : void choose(x.id, c, row)),
+                },
+                CHOICE_LABEL[c],
+              ),
+            ),
+          ),
+        );
+        return row;
+      }),
+    ),
+    left
+      ? h('p', { class: 'muted small' }, `${left} still to choose. Every discipline is offered: keeping to your own rules is a choice, not a refusal.`)
+      : p.applied
+        ? h('p', { class: 'hint' }, `The hires are cards on the board (${localStamp(p.applied.at)}). Their research starts when you ask.`)
+        : hired.length
+          ? h('p', { class: 'hint' }, "Every professional has a choice. Ask your agent to apply them: it adds the cards to the board, and the work starts when you ask.")
+          : h('p', { class: 'muted small' }, 'Nothing chosen to hire: the repository keeps to its own rules.'),
   );
 }
 

@@ -245,6 +245,39 @@ export interface StaffView {
   ledger: { where: string; entries: number; intact: boolean } | null;
   /** Errors reading lore/profiles/ at all. */
   error?: string;
+  /** The latest staff proposal from the probe (.lore/probe/), if any. */
+  proposal?: Proposal | null;
+}
+
+export type ProposalChoice = 'hire' | 'rules' | 'later';
+
+export interface ProposedProfessional {
+  /** A short slug, unique in the proposal: what `lore probe choose` names. */
+  id: string;
+  title: string;
+  /** In LORE's catalog as it is, a base to specialize, or one to write. */
+  from: 'catalog' | 'base' | 'write';
+  /** The catalog unit, for `catalog` and `base`. */
+  ref?: string;
+  why: string;
+  /** Files or folders (ending in /) that point to it. */
+  evidence: string[];
+  /** What the repository's own rules already cover of this discipline. */
+  covered?: string;
+  /** Where its scope would be, as globs. */
+  paths?: string[];
+}
+
+/** What an agent made of `lore probe`, and the owner's choices (hud/server/profiles/proposals.ts). */
+export interface Proposal {
+  schema: 1;
+  at: string;
+  by: string;
+  kind: { name: string; evidence: string[] };
+  professionals: ProposedProfessional[];
+  choices: Record<string, { choice: ProposalChoice; by: string; at: string }>;
+  /** The cards `lore probe apply` made (key → card id), and the hires they cover. */
+  applied?: { at: string; by: string; cards: Record<string, string>; hired?: string[] };
 }
 
 export interface StaffRequirement {

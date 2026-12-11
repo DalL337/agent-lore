@@ -100,11 +100,17 @@ export function detectAgents(machine: Machine = thisMachine()): Detection[] {
  * characters cmd.exe treats specially, so it survives an npm .cmd shim.
  * `cli` runs LORE from where the agent starts.
  */
-export function handoffPrompt(id: AgentId, cli = 'node .lore/lore.mjs', barebones: string[] = []): string {
+export function handoffPrompt(id: AgentId, cli = 'node .lore/lore.mjs', barebones: string[] = [], probe = false): string {
   const steps = [
     ...(id === 'claude'
       ? [
           `Your memory: if your memory folder for this repository has no memories yet, run ${cli} memory seed followed by that folder's path, which shapes it as the hub that lore/policies/memory.md section 0 describes; if it already has memories, tell me what is there and ask me before changing anything.`,
+        ]
+      : []),
+    // Part 1 of docs/plans/chat-and-probe.md: offered when nothing is hired, and only begun if the owner says so.
+    ...(probe
+      ? [
+          `Nothing is hired for this repository. Ask me whether to probe it: ${cli} probe prints its fingerprints, and from them you propose the kind of repository and every discipline its work touches, each with its evidence and what my own rules already cover, as lore/policies/profiles.md section 2 describes. Run it only if I say so.`,
         ]
       : []),
     'The board is empty: fill it with me as lore/policies/board.md section 3 describes.',

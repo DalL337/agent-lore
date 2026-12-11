@@ -1789,6 +1789,32 @@ body.drawer-push main {
   color: #ffd479;
 }
 
+/* Proposed staff: one row per discipline, the owner's three choices under it. */
+.proposal-row .unit-title {
+  color: inherit;
+  font-weight: 600;
+}
+
+.proposal-row .unit-why {
+  color: inherit;
+}
+
+.proposal-row[data-choice='hire'] {
+  border-color: rgba(50, 205, 100, 0.35);
+}
+
+.proposal-row[data-busy] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 .unit-changes {
   display: flex;
   flex-wrap: wrap;

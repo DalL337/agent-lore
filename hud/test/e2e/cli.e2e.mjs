@@ -92,6 +92,11 @@ const run = (cwd, ...args) => {
   const r = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', timeout: 30_000 });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 };
+/** As run, with `input` on stdin. */
+const runWith = (input, cwd, ...args) => {
+  const r = spawnSync(process.execPath, [bin, ...args], { cwd, input, encoding: 'utf8', timeout: 30_000 });
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+};
 try {
   gitIn('init', '-q', '-b', 'main');
   await writeFile(path.join(scratch, 'AGENTS.md'), '# Acme\n\nRun the tests before every PR.\n');
@@ -114,6 +119,20 @@ try {
       unprobed.code === 1 &&
       /the probe reads the files git lists, and .* isn't a git repository/.test(unprobed.out),
     probed.code === 0 ? '' : probed.out,
+  );
+
+  const proposal = JSON.stringify({
+    kind: { name: 'A tested service', evidence: ['AGENTS.md'] },
+    professionals: [
+      { id: 'qa', title: 'QA', from: 'catalog', ref: 'qa@1.0.0', why: 'Its rules ask for tests before every PR.', evidence: ['AGENTS.md'], covered: 'AGENTS.md: run the tests before every PR' },
+      { id: 'release', title: 'Release engineer', from: 'write', why: 'It ships PRs.', evidence: ['AGENTS.md'] },
+    ],
+  });
+  const early = runWith(proposal, scratch, 'probe', 'propose', '--by', 'e2e-agent');
+  check(
+    'lore probe propose before an install refuses: reading needs none, recording does',
+    early.code === 1 && /LORE isn't installed in lore-init-e2e-\S+: `lore probe` reads it without an install/.test(early.out) && !existsSync(path.join(scratch, '.lore')),
+    early.out,
   );
 
   const dry = run(scratch, 'init', '--dry-run');
@@ -143,6 +162,39 @@ try {
 
   const outside = run(plain, 'init');
   check('lore init outside git stops and says why', outside.code === 1 && /git init/.test(outside.out));
+
+  // The probe's proposal, recorded and chosen from the CLI (docs/plans/chat-and-probe.md, part 1).
+  const offer = run(scratch, 'update');
+  check('lore update offers the probe while nothing is hired', offer.code === 0 && /^Nothing is hired here\. An agent can probe this repository/m.test(offer.out), offer.out);
+  const proposed = runWith(proposal, scratch, 'probe', 'propose', '--by', 'e2e-agent');
+  const broken = runWith('{ "kind": {}, "professionals": [] }', scratch, 'probe', 'propose', '--by', 'e2e-agent');
+  const shown = run(scratch, 'probe', 'show');
+  const chose = [run(scratch, 'probe', 'choose', 'qa', 'rules', '--by', 'e2e-agent'), run(scratch, 'probe', 'choose', 'release', 'hire', '--by', 'e2e-agent')];
+  const asHud = run(scratch, 'probe', 'choose', 'qa', 'hire', '--by', 'hud');
+  const applied = run(scratch, 'probe', 'apply', '--by', 'e2e-agent');
+  const board = JSON.parse(await readFile(path.join(scratch, '.lore', 'board.json'), 'utf8'));
+  const shownJson = JSON.parse(run(scratch, 'probe', 'show', '--json').out);
+  check(
+    'lore probe propose, show, choose and apply: checked, kept in .lore/probe/, the hires become cards, and git status stays empty',
+    proposed.code === 0 &&
+      /^Recorded the proposal \(\S+\.json\): 2 professionals for A tested service\.$/m.test(proposed.out) &&
+      broken.code === 1 &&
+      /The proposal needs fixing first:/.test(broken.out) &&
+      shown.code === 0 &&
+      /^ {2}qa · QA · catalog: qa@1\.0\.0 · not chosen yet$/m.test(shown.out) &&
+      /^2 still to choose/m.test(shown.out) &&
+      chose.every((c) => c.code === 0) &&
+      /Every professional has a choice/.test(chose[1].out) &&
+      asHud.code === 1 &&
+      applied.code === 0 &&
+      /^ {2}\+ Draft this repository's profile$/m.test(applied.out) &&
+      /^ {2}\+ Write the Release engineer professional$/m.test(applied.out) &&
+      board.cards.length === 2 &&
+      shownJson.choices.qa.choice === 'rules' &&
+      shownJson.applied.by === 'e2e-agent' &&
+      clean(),
+    [proposed, broken, shown, ...chose, asHud, applied].filter((r) => r.code !== 0).map((r) => r.out).join('\n---\n'),
+  );
 } catch (err) {
   check('init run', false, err.message);
 } finally {
