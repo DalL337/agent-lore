@@ -1095,6 +1095,13 @@ work is fewer steps to make the same decisions, not fewer decisions.
 >   does and drive pairing, approval, activation and loosening through
 >   HTTP. A headless walkthrough paired a tab and took `game@1.0.0` from
 >   hired to active through the page.
+> - **The owner's run (2026-12-10):** in the scratch Godot repository,
+>   `lore hud --owner` replaced the running HUD and paired the tab it
+>   opened. The owner approved the five units and activated the staff
+>   there, pressed Enter for new tabs, and stopped it with Ctrl+C. The
+>   terminal printed each act, the ledger records them `via: "hud"` with
+>   its history intact, and `lore check` found the agents' files
+>   current.
 
 ## Brief acceptance criteria → where they're shown
 
