@@ -97,8 +97,10 @@ override the policies above them (LORE.md §1).
    prints the proposal and the choices. `lore probe apply --by <you>` turns
    the hires into cards on the board: one to draft this repository's
    profile with them, and one for each professional to specialize or
-   write. That work starts only when the owner asks (§3), and the profile
-   still needs the owner's approval and activation.
+   write. `--area <key>` puts them in an area the board has, and
+   `--journal <file>` links the journal you recorded the reading in. That
+   work starts only when the owner asks (§3), and the profile still needs
+   the owner's approval and activation.
 
 ## 3. Refining and Writing
 

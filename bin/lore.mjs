@@ -24,7 +24,7 @@
 //   lore mode       [chat|commands]
 //   lore shortcut   [desktop|start|menu|remove]
 //   lore probe      [--repo <path>] [--json]   (no install needed; writes nothing)
-//   lore probe      propose --by <agent-id> [--file <json>]|show [--json]|choose <id> hire|rules|later --by <agent-id>|apply --by <agent-id>
+//   lore probe      propose --by <agent-id> [--file <json>]|show [--json]|choose <id> hire|rules|later --by <agent-id>|apply --by <agent-id> [--area <key>] [--journal <file>]
 //   lore worktree   [--hook <old> <new> <flag>]   (the post-checkout git hook)
 //   lore hud        [--repo <path>] [--data <dir>] [--port <n>] [--no-open] [--foreground | --owner]
 //   lore hud status [--repo <path>] [--data <dir>]
@@ -96,7 +96,7 @@ function cliFor(server, repo) {
 const VALUED = new Set([
   '--repo', '--data', '--port', '--agents', '--agent', '--by', '--verdict', '--note', '--reason', '--to', '--profiles',
   '--paths', '--kind', '--add', '--drop', '--card', '--evidence', '--as', '--settle',
-  '--extends', '--version', '--from', '--title', '--file',
+  '--extends', '--version', '--from', '--title', '--file', '--area', '--journal',
 ]);
 const positionals = args.filter((a, i) => !a.startsWith('--') && !VALUED.has(args[i - 1]));
 const flag = (name) => args.includes(name);
@@ -944,8 +944,8 @@ async function probe() {
     if (!id || !choice || rest.length > 2) fail('usage: lore probe choose <id> hire|rules|later --by <your agent id>');
     outcome = server.chooseProfessional(config.dataDir, id, choice, by);
   } else {
-    if (rest.length) fail('usage: lore probe apply --by <your agent id>');
-    outcome = await server.applyProbe(config, by);
+    if (rest.length) fail('usage: lore probe apply --by <your agent id> [--area <key>] [--journal <file>]');
+    outcome = await server.applyProbe(config, by, { area: option('--area'), journal: option('--journal') });
   }
   for (const line of outcome.lines) console.log(line);
   if (!outcome.ok) process.exit(1);
@@ -1342,7 +1342,7 @@ const USAGE = `lore ${version}
                   (README, manifests and their dependencies, folders, docs, CI, its own rules; no install needed; writes nothing; --json)
                   · propose --by <agent-id> [--file <json>]: record what you make of it (JSON on stdin without --file; lore/policies/profiles.md §2)
                   · show [--json]: the proposal and the owner's choices · choose <id> hire|rules|later --by <agent-id>: record the owner's choice
-                  · apply --by <agent-id>: the hires become cards on the board (research starts when the owner asks)
+                  · apply --by <agent-id> [--area <key>] [--journal <file>]: the hires become cards on the board, in that area and linked to that journal (research starts when the owner asks)
   lore worktree   set up the linked worktree you're in (git's hook does this for new ones)
   lore hud        open the HUD for a repository (starts it in the background, or reopens it)
   lore hud --owner  the owner, in your own terminal: run the HUD here, with a browser tab that can approve and activate profiles

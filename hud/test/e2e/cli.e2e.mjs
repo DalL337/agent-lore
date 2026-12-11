@@ -171,11 +171,19 @@ try {
   const shown = run(scratch, 'probe', 'show');
   const chose = [run(scratch, 'probe', 'choose', 'qa', 'rules', '--by', 'e2e-agent'), run(scratch, 'probe', 'choose', 'release', 'hire', '--by', 'e2e-agent')];
   const asHud = run(scratch, 'probe', 'choose', 'qa', 'hire', '--by', 'hud');
-  const applied = run(scratch, 'probe', 'apply', '--by', 'e2e-agent');
-  const board = JSON.parse(await readFile(path.join(scratch, '.lore', 'board.json'), 'utf8'));
+  // The cards go in an area the board has, linked to the journal the reading was recorded in.
+  const noJournal = run(scratch, 'probe', 'apply', '--by', 'e2e-agent', '--journal', '2026-12-11-probe.md');
+  const noArea = run(scratch, 'probe', 'apply', '--by', 'e2e-agent', '--area', 'staffing');
+  const boardFile = path.join(scratch, '.lore', 'board.json');
+  const withArea = JSON.parse(await readFile(boardFile, 'utf8'));
+  await writeFile(boardFile, JSON.stringify({ ...withArea, areas: { ...withArea.areas, staffing: 'Who works here, and under which rules' } }, null, 2));
+  await mkdir(path.join(scratch, '.research'), { recursive: true });
+  await writeFile(path.join(scratch, '.research', '2026-12-11-probe.md'), '# Probe staffing\n');
+  const applied = run(scratch, 'probe', 'apply', '--by', 'e2e-agent', '--area', 'staffing', '--journal', '.research/2026-12-11-probe.md');
+  const board = JSON.parse(await readFile(boardFile, 'utf8'));
   const shownJson = JSON.parse(run(scratch, 'probe', 'show', '--json').out);
   check(
-    'lore probe propose, show, choose and apply: checked, kept in .lore/probe/, the hires become cards, and git status stays empty',
+    'lore probe propose, show, choose and apply: checked, kept in .lore/probe/, the hires become cards in an area, linked to the journal, and git status stays empty',
     proposed.code === 0 &&
       /^Recorded the proposal \(\S+\.json\): 2 professionals for A tested service\.$/m.test(proposed.out) &&
       broken.code === 1 &&
@@ -190,6 +198,11 @@ try {
       /^ {2}\+ Draft this repository's profile$/m.test(applied.out) &&
       /^ {2}\+ Write the Release engineer professional$/m.test(applied.out) &&
       board.cards.length === 2 &&
+      board.cards.every((card) => card.area?.join() === 'staffing' && card.links?.journals?.join() === '2026-12-11-probe.md') &&
+      noJournal.code === 1 &&
+      /--journal 2026-12-11-probe\.md: no such journal in \.research\/\./.test(noJournal.out) &&
+      noArea.code === 1 &&
+      /--area staffing: the board has no such area/.test(noArea.out) &&
       shownJson.choices.qa.choice === 'rules' &&
       shownJson.applied.by === 'e2e-agent' &&
       clean(),
