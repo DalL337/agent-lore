@@ -37,7 +37,11 @@ journal:
 .research/<date>-<short-task-name>.md
 ```
 
-(`.research/` is in-tree but gitignored by design.) The journal is the
+(`.research/` is in-tree and kept out of git by design. `lore init` puts
+the rule in `.git/info/exclude`, which is local to the clone, not in
+`.gitignore`: `git check-ignore -v .research/<file>` shows it. Don't add
+it to `.gitignore` as well. A repository that adopted LORE by hand adds the
+rule itself, from `lore/exclude-additions.txt`.) The journal is the
 authoritative record of the investigation from this moment on.
 
 **Sub-agents create their own journals.** A sub-agent's investigation is
