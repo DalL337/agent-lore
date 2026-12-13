@@ -71,7 +71,7 @@ test('brief names the hired staff, drift, suspensions and the owner’s recent a
   assert.match(drifted, /^⚠ Suspended: tester@1\.0\.0 \(Its evidence step leaks a token\.\): its roles are blocked\.$/m);
 });
 
-test('brief names a staff proposal waiting for the owner, then the hires to apply, then nothing', async () => {
+test('brief names a staff proposal waiting for the owner, then the hires to apply, then nothing, then a hire chosen since', async () => {
   const dir = await demoRepo();
   const data = path.join(dir, '.lore');
   await mkdir(data, { recursive: true });
@@ -87,6 +87,13 @@ test('brief names a staff proposal waiting for the owner, then the hires to appl
   chooseProfessional(data, 'qa', 'hire', 'claude-a');
   chooseProfessional(data, 'sre', 'later', 'claude-a');
   assert.match(await brief({ repo: dir }), /^Proposed staff: the owner chose 1 to hire\. `lore probe apply --by YOUR-ID` adds their cards to the board\.$/m);
-  await applyProposal(data, createBoardStore(path.join(data, 'board.json')), 'claude-a');
+  const board = createBoardStore(path.join(data, 'board.json'));
+  await applyProposal(data, board, 'claude-a');
+  assert.doesNotMatch(await brief({ repo: dir }), /Proposed staff/);
+
+  // A hire the owner chooses after the apply has no card: the brief says so until it's applied again.
+  chooseProfessional(data, 'sre', 'hire', 'claude-a');
+  assert.match(await brief({ repo: dir }), /^Proposed staff: 1 of the owner's hires has no card yet \(SRE\)\. `lore probe apply --by YOUR-ID` adds only its card\.$/m);
+  await applyProposal(data, board, 'claude-a');
   assert.doesNotMatch(await brief({ repo: dir }), /Proposed staff/);
 });

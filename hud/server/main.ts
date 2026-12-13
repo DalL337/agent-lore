@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { columnWithRole } from '../shared/boardOps.ts';
 import { inboxItems } from '../shared/inbox.ts';
+import { hiresWithoutCards } from '../shared/proposal.ts';
 import type { Board, HudMeta } from '../shared/types.ts';
 import { createBoardStore } from './board.ts';
 import { boardIgnored, defaultPortFor, display, listPolicies, resolveConfig, type HudConfig } from './config.ts';
@@ -357,6 +358,12 @@ function staffLines(config: HudConfig, cli: string): string[] {
     const hires = proposed.professionals.filter((x) => proposed.choices[x.id]?.choice === 'hire').length;
     if (left) out.push(`Proposed staff (${clip(proposed.kind.name, 60)}): ${left} of ${proposed.professionals.length} still to choose. The owner chooses in the HUD's Staff panel, or tells you and you record it (\`${cli} probe show\`).`);
     else if (hires && !proposed.applied) out.push(`Proposed staff: the owner chose ${hires} to hire. \`${cli} probe apply --by YOUR-ID\` adds their cards to the board.`);
+    else {
+      // Hires chosen after the last apply have no card yet; applying again adds only theirs.
+      const missing = hiresWithoutCards(proposed);
+      const one = missing.length === 1;
+      if (missing.length) out.push(`Proposed staff: ${missing.length} of the owner's hires ${one ? 'has' : 'have'} no card yet (${clip(missing.map((x) => x.title).join(', '), 120)}). \`${cli} probe apply --by YOUR-ID\` adds only ${one ? 'its card' : 'theirs'}.`);
+    }
   }
   const acts = ownerActs(status.ledger, new Date());
   if (acts.length) out.push(`Owner acts in the ledger, last 14 days: ${acts.slice(0, MAX_ACTS).join(' · ')}${acts.length > MAX_ACTS ? ` · +${acts.length - MAX_ACTS}` : ''}`);
