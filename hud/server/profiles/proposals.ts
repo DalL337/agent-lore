@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { columnWithRole } from '../../shared/boardOps.ts';
+import { IN_HUD, PROFILE_CARD, SAY_CHOICE, unchosen } from '../../shared/proposal.ts';
 import type { Proposal, ProposalChoice, ProposedProfessional } from '../../shared/types.ts';
 import type { BoardStore } from '../board.ts';
 import { AGENT_ID, SAY_AGENT } from './ledger.ts';
@@ -23,7 +24,7 @@ import { hiddenCode, lookup, type RepoUnits } from './units.ts';
 export const PROBE_DIR = 'probe';
 export const CHOICES = ['hire', 'rules', 'later'] as const satisfies readonly ProposalChoice[];
 export type Choice = ProposalChoice;
-export const SAY_CHOICE: Record<Choice, string> = { hire: 'hire', rules: 'keep to my rules', later: 'not now' };
+export { IN_HUD, SAY_CHOICE, unchosen };
 export const FROM = ['catalog', 'base', 'write'] as const;
 export type From = ProposedProfessional['from'];
 export type { Proposal, ProposedProfessional };
@@ -149,9 +150,6 @@ export function latestProposal(dataDir: string): { file: string; proposal: Propo
   return null;
 }
 
-/** What a choice made in the HUD's Staff panel records as its maker. */
-export const IN_HUD = 'hud';
-
 const byProblem = (by: string | undefined) =>
   !by
     ? `--by names who records it: your agent id (${SAY_AGENT}).`
@@ -228,12 +226,6 @@ export function describeProposal(p: Proposal): string[] {
   return lines;
 }
 
-/** How many professionals still wait for the owner's choice. */
-export const unchosen = (p: Proposal) => p.professionals.filter((x) => !p.choices[x.id]).length;
-
-/** The applied record's key for the profile's card: a colon, so no professional's id can take it. */
-const PROFILE_CARD = ':profile';
-
 /**
  * Turn the owner's hires into cards: one to draft this repository's profile
  * with them, and one for each professional to specialize or write. Applying
@@ -289,6 +281,7 @@ export async function applyProposal(dataDir: string, board: BoardStore, by: stri
     );
     for (const x of hired) covered.add(x.id);
   }
+  // The Staff panel and the brief tell which hires still lack a card by this same rule (hiresWithoutCards, shared/proposal.ts): change both together.
   for (const x of hired) {
     if (cards[x.id] || (x.from === 'catalog' && covered.has(x.id))) continue;
     if (x.from === 'catalog') {

@@ -1622,6 +1622,12 @@ body.drawer-push main {
   max-width: min(520px, 90vw);
 }
 
+.toast-wide {
+  border-radius: 10px;
+  max-width: min(520px, 90vw);
+  line-height: 1.5;
+}
+
 .toast-out {
   opacity: 0;
   transform: translateY(6px);
@@ -1833,8 +1839,33 @@ body.drawer-push main {
 .choices {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* The owner's three choices: 44px targets, and the one made unmistakable (filled, ringed, checked).
+   The ring is a box-shadow, so the focus outline still shows around it. */
+.pill-choice {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  margin-top: 4px;
+  min-height: 44px;
+  padding: 0 16px;
+}
+
+.pill-chosen,
+.pill-chosen:hover {
+  color: #fff;
+  font-weight: 600;
+  background: var(--cm-electric-blue);
+  border-color: var(--cm-electric-bright);
+  box-shadow: 0 0 0 2px rgba(68, 138, 255, 0.35), 0 0 10px 0 var(--cm-glow-active);
+}
+
+.chosen-by {
+  color: var(--cm-text-muted);
+  margin-left: 2px;
 }
 
 .unit-changes {

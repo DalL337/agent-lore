@@ -8,7 +8,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -294,6 +294,60 @@ try {
   await until(`!!document.querySelector('.drawer.open .staff-sec')`, 'staff drawer');
   const staff = await js(`({ text: document.querySelector('.drawer-body').textContent, owner: [...document.querySelectorAll('.drawer .cmd')].map((c) => c.textContent), forms: document.querySelectorAll('.drawer .confirm').length })`);
   check('Staff, from a background HUD: what is hired, and `lore hud --owner` to act', /Nothing is hired/.test(staff.text) && staff.owner.includes('lore hud --owner') && staff.forms === 0, JSON.stringify(staff.owner));
+
+  // Proposed staff, applied once by an agent: QA hired then, the Game UI designer still to choose.
+  const at = new Date().toISOString();
+  const probeFile = path.join(demo, '.lore', 'probe', 'e2e.json');
+  await mkdir(path.dirname(probeFile), { recursive: true });
+  await writeFile(
+    probeFile,
+    JSON.stringify({
+      schema: 1,
+      at,
+      by: 'claude-e2e',
+      kind: { name: 'A demo service', evidence: ['lore/'] },
+      professionals: [
+        { id: 'qa', title: 'QA', from: 'catalog', ref: 'qa@1.0.0', why: 'It has tests.', evidence: ['lore/'] },
+        { id: 'game-ui', title: 'Game UI designer', from: 'write', why: 'Menus and the HUD.', evidence: ['lore/'] },
+      ],
+      choices: { qa: { choice: 'hire', by: 'claude-e2e', at } },
+      applied: { at, by: 'claude-e2e', cards: { ':profile': 'c-profile' }, hired: ['qa'] },
+    }),
+  );
+  await send('Page.reload');
+  await until(`!!document.querySelector('.card')`, 'reloaded for the proposal');
+  await js(`document.querySelector('.drawer.open .staff-sec') || document.querySelector('.nav-link[data-panel=staff]').click()`);
+  await until(`!!document.querySelector('.drawer.open .proposal-row[data-id=game-ui]')`, 'proposal rendered');
+  const toasts = `[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent)`;
+  const marked = await js(`(() => {
+    const chosen = document.querySelector('.proposal-row[data-id=qa] .pill-chosen');
+    return { text: chosen?.textContent, pressed: chosen?.getAttribute('aria-pressed'), by: document.querySelector('.proposal-row[data-id=qa] .chosen-by')?.textContent,
+      height: Math.round(chosen?.getBoundingClientRect().height ?? 0), hired: document.querySelector('.drawer-body').textContent.includes('Not hired yet. You chose one professional to hire') };
+  })()`);
+  check(
+    'Proposed staff: the choice made is marked and says who recorded it; the targets are 44px; "Hired" says the choice is recorded',
+    marked.text === '✓Hire' && marked.pressed === 'true' && /recorded by claude-e2e/.test(marked.by ?? '') && marked.height >= 44 && marked.hired,
+    JSON.stringify(marked),
+  );
+  // Clicking the choice made already records nothing, and says so.
+  await js(`document.querySelector('.proposal-row[data-id=qa] .pill-chosen').click()`);
+  await until(`${toasts}.some((t) => t.includes('“Hire” is chosen already'))`, 'already-chosen toast');
+  const already = await js(`${toasts}.find((t) => t.includes('chosen already'))`);
+  check('Proposed staff: clicking the choice made already says it stands', already === 'QA: “Hire” is chosen already (recorded by claude-e2e). Its card is on the board. 1 still to choose.', already);
+  // Hiring the Game UI designer: a toast with the next step, the file records it, and the hint names the missing card.
+  await js(`[...document.querySelectorAll('.proposal-row[data-id=game-ui] .pill')].find((b) => b.textContent === 'Hire').click()`);
+  await until(`${toasts}.some((t) => t.startsWith('Game UI designer: hire.'))`, 'choice toast');
+  const chose = await js(`({ toast: ${toasts}.find((t) => t.startsWith('Game UI designer')), hint: document.querySelector('.drawer .proposal-row').closest('.staff-sec').querySelector('p.hint-amber')?.textContent, chosen: document.querySelector('.proposal-row[data-id=game-ui] .pill-chosen')?.textContent })`);
+  const recorded = JSON.parse(await readFile(probeFile, 'utf8')).choices['game-ui'];
+  check(
+    'Proposed staff: a choice shows what happens next, and a hire without a card asks for an apply',
+    chose.toast === 'Game UI designer: hire. An agent adds its card when you ask it to apply the choices.' &&
+      chose.hint === "1 hire isn't on the board yet: Game UI designer. Ask your agent to apply it: it runs lore probe apply, which adds only the missing card." &&
+      chose.chosen === '✓Hire' &&
+      recorded?.choice === 'hire' &&
+      recorded?.by === 'hud',
+    JSON.stringify({ ...chose, recorded }),
+  );
 
   // A pairing link is taken out of the address at once, and a refused one says why.
   await send('Page.navigate', { url: `${hud.url}/?pair=not-a-pass` });

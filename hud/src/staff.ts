@@ -9,6 +9,7 @@
 // gives the commands the owner runs at a terminal. Agents can read all of
 // it; none of it acts for them.
 
+import { CHOICE_LABEL, choiceToast, hiredNote, IN_HUD, proposalHint, settled, unchosen } from '../shared/proposal.ts';
 import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
 import { toast } from './actions.ts';
 import { api, ownerSession, setOwnerSession } from './api.ts';
@@ -113,8 +114,6 @@ export function staffAttention(): number {
     (v.requests ?? []).filter((r) => r.state === 'stale').length
   );
 }
-
-const unchosen = (p: Proposal) => p.professionals.filter((x) => !p.choices[x.id]).length;
 
 // ── Small parts ─────────────────────────────────────────────────────
 
@@ -222,11 +221,11 @@ export function renderStaff(el: HTMLElement) {
       ? [
           requests(v),
           problems(v),
-          // A proposal still waiting for choices comes before the rest; a settled one stays below, for reference.
-          v.proposal && unchosen(v.proposal) ? proposal(v.proposal) : null,
+          // A proposal still waiting for choices, or for hires' cards, comes before the rest; a settled one stays below, for reference.
+          v.proposal && !settled(v.proposal) ? proposal(v.proposal) : null,
           ...(v.activation.state === 'ready' ? [activation(v), units(v)] : [units(v), activation(v)]),
           roles(v),
-          v.proposal && !unchosen(v.proposal) ? proposal(v.proposal) : null,
+          v.proposal && settled(v.proposal) ? proposal(v.proposal) : null,
           ledger(v),
         ]
       : state.staffError
@@ -267,7 +266,8 @@ function activationSection(v: StaffView): HTMLElement {
         : [`${or ? 'Or ask' : 'Ask'} an agent to probe this repository and propose the professionals its work could use: it runs `, h('span', { class: 'mono' }, 'lore probe'), '.'];
     return section(
       'Hired',
-      h('p', { class: 'muted' }, `Nothing is hired: ${v.project.where} ${v.project.exists ? 'hires no profile' : "doesn't exist yet"}, so this project's agents work under core rules alone.`),
+      // The owner's hires in a proposal are recorded choices, not yet hired: the note says what completes them.
+      h('p', { class: 'muted' }, hiredNote(v.project, v.proposal)),
       // Only what this repository's files point to is offered by name; nothing else is guessed.
       a.matches.length
         ? [
@@ -456,7 +456,6 @@ function requestRow(r: OwnerRequest, paired: boolean): HTMLElement {
 
 // ── Proposed staff (the probe) ──────────────────────────────────────
 
-const CHOICE_LABEL: Record<ProposalChoice, string> = { hire: 'Hire', rules: 'Keep to my rules', later: 'Not now' };
 const CHOICE_HINT: Record<ProposalChoice, string> = {
   hire: 'Hire it: its research and its draft start when you ask, and nothing applies until you approve and activate',
   rules: "Keep to the repository's own rules for this discipline: no professional for it",
@@ -472,15 +471,20 @@ const FROM_LABEL = (x: Proposal['professionals'][number]) =>
  * since nothing becomes active, so any tab can choose.
  */
 function proposal(p: Proposal): HTMLElement {
-  const left = unchosen(p);
-  const hired = p.professionals.filter((x) => p.choices[x.id]?.choice === 'hire');
+  const hint = proposalHint(p, localStamp);
   const choose = async (id: string, choice: ProposalChoice, row: HTMLElement) => {
+    // The panel renders anew from the reloaded proposal; a keyboard user keeps their place on the choice just made.
+    const hadFocus = row.contains(document.activeElement);
     row.toggleAttribute('data-busy', true);
     try {
-      await api.choose(id, choice);
+      const out = await api.choose(id, choice);
       await loadStaff();
+      // The reloaded proposal says what happens next; if it didn't reload, the server's own line still confirms the choice.
+      const now = state.staff?.proposal;
+      toast(now?.choices[id]?.choice === choice ? choiceToast(now, id) : (out.lines[0] ?? 'Recorded.'));
+      if (hadFocus) document.querySelector<HTMLElement>(`.proposal-row[data-id="${CSS.escape(id)}"] .pill[aria-pressed="true"]`)?.focus();
     } catch (err) {
-      toast(message(err));
+      toast(message(err), 'error');
       row.removeAttribute('data-busy');
     }
   };
@@ -493,10 +497,11 @@ function proposal(p: Proposal): HTMLElement {
       'div',
       { class: 'unit-list' },
       p.professionals.map((x) => {
-        const chosen = p.choices[x.id]?.choice;
+        const made = p.choices[x.id];
+        const chosen = made?.choice;
         const row: HTMLElement = h(
           'div',
-          { class: 'role-row proposal-row', 'data-choice': chosen ?? null },
+          { class: 'role-row proposal-row', 'data-id': x.id, 'data-choice': chosen ?? null },
           h('div', { class: 'unit-top' }, h('span', { class: 'unit-title' }, x.title), h('span', { class: 'muted small' }, FROM_LABEL(x))),
           h('div', { class: 'unit-why small' }, x.why),
           h('div', { class: 'muted small' }, 'Evidence: ', evidence(x.evidence)),
@@ -510,26 +515,29 @@ function proposal(p: Proposal): HTMLElement {
                 'button',
                 {
                   type: 'button',
-                  class: `pill${chosen === c ? ' pill-primary' : ''}`,
+                  class: `pill pill-choice${chosen === c ? ' pill-chosen' : ''}`,
                   'aria-pressed': chosen === c ? 'true' : 'false',
                   title: CHOICE_HINT[c],
-                  onclick: () => (chosen === c ? undefined : void choose(x.id, c, row)),
+                  // The choice made already records nothing new; the toast says it stands, and who made it.
+                  onclick: () => (chosen === c ? toast(choiceToast(p, x.id, true)) : void choose(x.id, c, row)),
                 },
+                chosen === c ? h('span', { class: 'check', 'aria-hidden': 'true' }, '✓') : null,
                 CHOICE_LABEL[c],
               ),
             ),
+            made ? h('span', { class: 'chosen-by small' }, `Chosen ${localStamp(made.at)} · ${made.by === IN_HUD ? 'in the HUD' : `recorded by ${made.by}`}`) : null,
           ),
         );
         return row;
       }),
     ),
-    left
-      ? h('p', { class: 'muted small' }, `${left} still to choose. Every discipline is offered: keeping to your own rules is a choice, not a refusal.`)
-      : p.applied
-        ? h('p', { class: 'hint' }, `The hires are cards on the board (${localStamp(p.applied.at)}). Their research starts when you ask.`)
-        : hired.length
-          ? h('p', { class: 'hint' }, "Every professional has a choice. Ask your agent to apply them: it adds the cards to the board, and the work starts when you ask.")
-          : h('p', { class: 'muted small' }, 'Nothing chosen to hire: the repository keeps to its own rules.'),
+    h(
+      'p',
+      { class: hint.tone === 'quiet' ? 'muted small' : `hint${hint.tone === 'todo' ? ' hint-amber' : ''}` },
+      hint.text,
+      hint.command ? h('span', { class: 'mono' }, hint.command) : null,
+      hint.after ?? null,
+    ),
   );
 }
 
