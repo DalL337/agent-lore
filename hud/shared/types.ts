@@ -116,6 +116,8 @@ export interface HudMeta {
   pid: number;
   /** An owner HUD: it runs at the owner's terminal (`lore hud --owner`) and can pair a browser to approve and activate. */
   owner: boolean;
+  /** How the owner runs LORE here, for every command the page shows: `node .lore/lore.mjs` in a per-project install, `lore` with a global one (server/config.ts cliIn). */
+  cli: string;
 }
 
 export interface GhItem {
@@ -257,6 +259,19 @@ export interface StaffView {
   proposal?: Proposal | null;
   /** Requests agents brought to the owner HUD (.lore/requests/): open ones, and stale ones to dismiss. */
   requests?: OwnerRequest[];
+  /** Where each of the proposal's hires has got to in lore/profiles/ (server/staff.ts hireUnits). */
+  hireUnits?: HireUnits | null;
+}
+
+/**
+ * Where a proposal's hires have got to in lore/profiles/: this repository's
+ * own profile, if one is drafted, and for each hired professional the unit
+ * that carries it, if any, with whether a profile here staffs it.
+ */
+export interface HireUnits {
+  /** The repository's own profile, drafted in lore/profiles/; `hired`: project.json hires it. */
+  profile: (StaffUnit & { hired: boolean }) | null;
+  hires: Record<string, { unit?: StaffUnit; onProfile: boolean }>;
 }
 
 /** An agent's request for an owner act, answered in the owner HUD (hud/server/profiles/requests.ts). */

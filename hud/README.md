@@ -113,7 +113,7 @@ JSON over loopback; POST bodies must be `application/json`.
 
 | Route | Does |
 |---|---|
-| `GET /api/meta` | repository name, journals folder, board file, policies |
+| `GET /api/meta` | repository name, journals folder, board file, policies; `cli`, how the owner runs LORE here (`node .lore/lore.mjs` in a per-project install, `lore` with a global one), which every command the page shows uses |
 | `GET /api/board` | the board |
 | `POST /api/board/card` `{ card }` | create, or merge-update by `id` (`null` clears a field) |
 | `POST /api/board/move` `{ id, column, index }` | move a card |
@@ -123,7 +123,7 @@ JSON over loopback; POST bodies must be `application/json`.
 | `POST /api/board/inbox` `{ key, dismissed }` | dismiss or restore an Inbox item (`*` restores all) |
 | `GET /api/journals`, `GET /api/journal?file=` | journal summaries; one journal's text |
 | `GET /api/repo` | GitHub and git state (`?force` skips the one-minute cache) |
-| `GET /api/staff`, `GET /api/staff/unit?ref=` | the hired staff; one unit in full |
+| `GET /api/staff`, `GET /api/staff/unit?ref=` | the hired staff, with the latest proposal and where each of its hires stands in `lore/profiles/` (`hireUnits`); one unit in full |
 | `GET /api/tasks?card=` | the tasks linked to a card |
 | `GET /api/owner` | `{ desk, paired }`: is this the owner HUD, and is this tab the one it paired |
 | `POST /api/owner/pair` `{ pass }` | owner HUD only: trade the one-time pass for this tab's session |

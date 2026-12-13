@@ -315,7 +315,9 @@ ledger that shows edits.
   hires into cards: one to draft the repository's own profile, and one
   for each professional to specialize or write, in the board area you
   name (`--area`) and linked to the journal with the agent's reading
-  (`--journal`). That work starts when you ask for it.
+  (`--journal`). That work starts when you ask for it. The Staff panel
+  shows where each hire stands, from its card to active, and the one
+  next step: yours, or an agent's.
 - **Approve and activate: yours alone.** You approve each unit at its
   digest, then activate the staff, which writes `lore/profiles/lock.json`.
   Agents can't do either: LORE asks you to type a confirmation at a real

@@ -14,6 +14,8 @@
 
 import type {
   DiffLine,
+  HireUnits,
+  Proposal,
   StaffActivation,
   StaffMatch,
   StaffReview,
@@ -42,7 +44,7 @@ import { lockStatus, requirementSummary, type Lock } from './profiles/lock.ts';
 import { readProject } from './profiles/project.ts';
 import { resolve } from './profiles/resolve.ts';
 import { discover, evidenceText } from './profiles/staffing.ts';
-import { DOCS, order, type Requirement, type Unit } from './profiles/schema.ts';
+import { compareVersions, DOCS, order, type Requirement, type Unit } from './profiles/schema.ts';
 import { labeller, openFor, readTasks, sayBlock, claimSuffix } from './profiles/tasks.ts';
 import { ancestry, lookup, type RepoUnits } from './profiles/units.ts';
 
@@ -135,6 +137,41 @@ function activationOf(set: RepoUnits, plan: ActivationPlan): StaffActivation {
 }
 
 /** The Staff panel: the lock and its roles, each unit hired or locked and where it stands, and what activating would do. */
+/**
+ * Where a proposal's hires have got to in lore/profiles/, for the Staff
+ * panel to say where each one stands. This repository's own profile is the
+ * one project.json hires, else the newest drafted here. A hire from the
+ * catalog is its catalog unit; one to specialize or write is the unit drafted
+ * under the id `lore probe apply`'s card suggests (`<base>/<id>`, or `<id>`),
+ * newest version first. A draft under another id isn't found: the panel then
+ * says the agent hasn't drafted it, the nearest honest reading.
+ */
+export function hireUnits(set: RepoUnits, p: Proposal): HireUnits {
+  const status = lockStatus(set.root, set.labels.project);
+  const summary = (u: Unit) => unitSummary(set, status.ledger, status.file.lock, suspensions(status.ledger), u);
+  const project = readProject(set.projectDir, set.labels.project, set.reserved);
+  const hired = new Set(project.config?.profiles ?? []);
+  const newest = (units: Unit[]) => [...units].sort((a, b) => compareVersions(a.version, b.version)).at(-1);
+  const own = set.units.filter((u) => u.origin === 'project' && u.kind === 'profile');
+  const profile = newest(own.filter((u) => hired.has(u.ref))) ?? newest(own);
+  // Who staffs what: every profile project.json hires, and the one drafted here.
+  const staffing = [...set.units.filter((u) => u.kind === 'profile' && hired.has(u.ref)), ...(profile ? [profile] : [])];
+  const staffed = new Set(staffing.flatMap((u) => (u.manifest?.kind === 'profile' ? u.manifest.staff.map((x) => idOf(x.professional)) : [])));
+  const hires: HireUnits['hires'] = {};
+  for (const x of p.professionals) {
+    if (p.choices[x.id]?.choice !== 'hire') continue;
+    const ids = x.from === 'base' && x.ref ? [`${idOf(x.ref)}/${x.id}`, x.id] : [x.id];
+    const unit =
+      x.from === 'catalog'
+        ? x.ref
+          ? set.find(x.ref)
+          : undefined
+        : newest(set.units.filter((u) => u.origin === 'project' && u.kind === 'professional' && ids.includes(u.id)));
+    hires[x.id] = { ...(unit ? { unit: summary(unit) } : {}), onProfile: unit ? staffed.has(unit.id) : false };
+  }
+  return { profile: profile ? { ...summary(profile), hired: hired.has(profile.ref) } : null, hires };
+}
+
 export function staffView(set: RepoUnits, now = new Date()): StaffView {
   const status = lockStatus(set.root, set.labels.project);
   const { ledger } = status;

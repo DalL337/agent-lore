@@ -10,7 +10,7 @@ import { inboxItems } from '../shared/inbox.ts';
 import { hiresWithoutCards } from '../shared/proposal.ts';
 import type { Board, HudMeta } from '../shared/types.ts';
 import { createBoardStore } from './board.ts';
-import { boardIgnored, defaultPortFor, display, listPolicies, resolveConfig, type HudConfig } from './config.ts';
+import { boardIgnored, cliIn, defaultPortFor, display, listPolicies, resolveConfig, type HudConfig } from './config.ts';
 import { createHudServer, type StaffApi } from './http.ts';
 import { applyPlan, pending, planInit, readConfig } from './init.ts';
 import { clearInstance, getJson, liveInstance, stopInstance, writeInstance, type HudInstance } from './instance.ts';
@@ -25,7 +25,7 @@ import { applyProposal, chooseInHud, latestProposal, PROBE_DIR, unchosen } from 
 import { declineRequest, readRequests, requestLines, REQUESTS_DIR, settleRequests } from './profiles/requests.ts';
 import { doneRefusal, openTasks, TASKS_DIR } from './profiles/tasks.ts';
 import { createRepoState } from './repo.ts';
-import { activateInHud, approveInHud, staffView, taskViews, unitDetail } from './staff.ts';
+import { activateInHud, approveInHud, hireUnits, staffView, taskViews, unitDetail } from './staff.ts';
 
 export { getJson, resolveConfig, type HudConfig, type HudInstance };
 export { applyPlan, checkouts, checkRepo, describePlan, InitError, locate, pending, planInit, planWorktree, suiteDrift, type InitPlan } from './init.ts';
@@ -209,7 +209,8 @@ function staffApi(config: HudConfig, packageDir: string | null): StaffApi {
     view() {
       const set = load();
       const requests = settleRequests(config.dataDir, set).filter((r) => r.state === 'open' || r.state === 'stale');
-      return { ...staffView(set), proposal: latestProposal(config.dataDir)?.proposal ?? null, requests };
+      const proposal = latestProposal(config.dataDir)?.proposal ?? null;
+      return { ...staffView(set), proposal, hireUnits: proposal ? hireUnits(set, proposal) : null, requests };
     },
     decline: (id, note) => declineRequest(config.dataDir, id, note),
     choose: (id, choice) => chooseInHud(config.dataDir, id, choice),
@@ -248,6 +249,7 @@ function services(config: HudConfig, version: string, owner = false) {
     version,
     pid: process.pid,
     owner,
+    cli: cliIn(config),
   });
   return { board, journals, meta };
 }

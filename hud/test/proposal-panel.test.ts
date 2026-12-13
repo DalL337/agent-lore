@@ -7,8 +7,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CARD_STATE, CHOSEN_LABEL, choiceToast, hiredNote, hires, hiresWithoutCards, PROFILE_CARD, proposalHint, rowOrder, rowSummary, settled } from '../shared/proposal.ts';
-import type { Proposal, ProposalChoice } from '../shared/types.ts';
+import { CARD_STATE, CHOSEN_LABEL, choiceToast, hiredNote, hires, hireStage, hiresWithoutCards, hiringSummary, PROFILE_CARD, proposalHint, rowOrder, rowSummary, settled } from '../shared/proposal.ts';
+import type { HireUnits, Proposal, ProposalChoice, StaffUnit } from '../shared/types.ts';
 
 const AT = '2026-12-11T10:00:00.000Z';
 const APPLIED = '2026-12-11T11:00:00.000Z';
@@ -199,4 +199,171 @@ test('"Nothing is hired" only while no proposal has a hire; otherwise each hire 
   assert.equal(one.lead, "You hired one professional from the proposed staff. Your choice is recorded; it isn't at work yet:");
   assert.deepEqual(one.hires, [{ id: 'qa', title: 'Playtest QA', onBoard: false }]);
   assert.match(one.tail ?? '', /^It goes to work when this repository's profile is drafted with it, reviewed, and you approve and activate it./);
+});
+
+// ── Where each hire stands ──────────────────────────────────────────
+//
+// The owner's real shape (EoH, 2026-12-13): eleven hires. Six were applied
+// (two catalog professionals on the profile's card, four with their own);
+// five more were clicked in the HUD afterwards and have no card.
+
+const EOH_AT = '2026-12-13T01:22:00.000Z';
+
+function eoh(): Proposal {
+  const pro = (id: string, from: 'catalog' | 'base' | 'write', ref?: string) => ({ id, title: id, from, ...(ref ? { ref } : {}), why: 'x', evidence: ['README.md'] });
+  const professionals = [
+    pro('qa', 'catalog', 'qa@1.0.0'),
+    pro('level', 'catalog', 'designer/level@1.0.0'),
+    pro('ui', 'base', 'designer@1.0.0'),
+    pro('narrative', 'write'),
+    pro('audio', 'write'),
+    pro('a11y', 'write'),
+    pro('perf', 'base', 'qa@1.0.0'),
+    pro('netcode', 'write'),
+    pro('economy', 'write'),
+    pro('l10n', 'write'),
+    pro('tools', 'write'),
+  ];
+  return {
+    schema: 1,
+    at: AT,
+    by: 'claude-a',
+    kind: { name: 'A Unity game', evidence: ['README.md'] },
+    professionals,
+    choices: Object.fromEntries(professionals.map((x, i) => [x.id, { choice: 'hire' as const, by: i < 6 ? 'claude-a' : 'hud', at: i < 6 ? AT : EOH_AT }])),
+    applied: { at: APPLIED, by: 'claude-a', cards: { [PROFILE_CARD]: 'c-profile', ui: 'c-ui', narrative: 'c-narrative', audio: 'c-audio', a11y: 'c-a11y' }, hired: ['a11y', 'audio', 'level', 'narrative', 'qa', 'ui'] },
+  };
+}
+
+const COLUMNS = [
+  { id: 'backlog', role: 'intake' },
+  { id: 'doing', role: 'active' },
+  { id: 'review', role: 'review' },
+  { id: 'done', role: 'done' },
+];
+const board = (at: Record<string, string> = {}) => ({
+  columns: COLUMNS,
+  cards: ['c-profile', 'c-ui', 'c-narrative', 'c-audio', 'c-a11y'].map((id) => ({ id, column: at[id] ?? 'backlog' })),
+});
+
+/** A unit as the server summarizes it. */
+const unit = (ref: string, state: StaffUnit['state'], extra: Partial<StaffUnit> = {}): StaffUnit => ({
+  ref,
+  id: ref.slice(0, ref.indexOf('@')),
+  version: ref.slice(ref.indexOf('@') + 1),
+  kind: 'professional',
+  title: null,
+  digest: 'sha256:0',
+  short: '0',
+  origin: 'project',
+  where: 'lore/profiles/x/',
+  fromCatalog: false,
+  state,
+  reviews: [],
+  ...extra,
+});
+const REVIEW = 'it was written or adapted here, so it needs an independent review of these files first: `lore profile review x --verdict pass`';
+
+test('the owner’s eleven hires, before any draft: five wait for a card, the rest for an agent to draft', () => {
+  const p = eoh();
+  const ctx = { units: { profile: null, hires: {} }, board: board() };
+  const at = (id: string) => hireStage(p, id, ctx);
+  assert.deepEqual(at('qa'), { stage: 'profile', label: "card on the board · waiting for an agent to draft this repository's profile", tone: 'agent' });
+  assert.deepEqual(at('ui'), { stage: 'draft', label: 'card on the board · waiting for an agent to draft it', tone: 'agent' });
+  for (const id of ['perf', 'netcode', 'economy', 'l10n', 'tools']) assert.deepEqual(at(id), { stage: 'card', label: 'waiting for its card', tone: 'agent' }, id);
+  assert.equal(hireStage(p, 'nobody', ctx), null);
+  assert.deepEqual(hiringSummary(p, ctx), { hired: 11, active: 0, next: 'ask your agent to apply the choices (5 hires without a card)', tone: 'agent', command: 'lore probe apply' });
+});
+
+test("a card's column says how far the agent's work has got, and a card done with no draft says so", () => {
+  const p = eoh();
+  const ctx = { units: { profile: null, hires: {} }, board: board({ 'c-ui': 'doing', 'c-narrative': 'done', 'c-audio': 'review', 'c-profile': 'doing' }) };
+  assert.equal(hireStage(p, 'ui', ctx)!.label, 'card in progress · an agent is drafting it');
+  assert.equal(hireStage(p, 'narrative', ctx)!.label, 'card done, but no draft of it in lore/profiles/');
+  assert.equal(hireStage(p, 'audio', ctx)!.label, 'card in review, but no draft of it in lore/profiles/');
+  assert.equal(hireStage(p, 'qa', ctx)!.label, "an agent is drafting this repository's profile");
+  const gone = { units: { profile: null, hires: {} }, board: { columns: COLUMNS, cards: [{ id: 'c-profile', column: 'backlog' }] } };
+  assert.deepEqual(hireStage(p, 'a11y', gone), { stage: 'gone', label: 'its card was removed from the board', tone: 'agent' });
+  assert.equal(hireStage(p, 'a11y', { units: null, board: null })!.stage, 'draft', 'without the board, the card reads as waiting on it');
+});
+
+test('once applied, the next step walks the pipeline: draft the profile, draft the professionals, hire the profile, review, approve, activate', () => {
+  const p = eoh();
+  p.applied!.hired = p.professionals.map((x) => x.id).sort();
+  for (const x of p.professionals) if (x.from !== 'catalog' && !p.applied!.cards[x.id]) p.applied!.cards[x.id] = `c-${x.id}`;
+  const b = { columns: COLUMNS, cards: Object.values(p.applied!.cards).map((id) => ({ id, column: 'backlog' })) };
+  const next = (units: HireUnits, activation?: 'none' | 'current' | 'blocked' | 'ready') => hiringSummary(p, { units, board: b, activation })!;
+  const profile = (state: StaffUnit['state'], hired: boolean, why?: string) => ({ ...unit('eoh@1.0.0', state, { kind: 'profile', ...(why ? { why } : {}) }), hired });
+  const own = (x: (typeof p.professionals)[number]) => (x.from === 'base' ? `${x.ref!.split('@')[0]}/${x.id}@1.0.0` : `${x.id}@1.0.0`);
+  const all = (state: StaffUnit['state'], why?: string): HireUnits['hires'] =>
+    Object.fromEntries(p.professionals.map((x) => [x.id, { unit: x.from === 'catalog' ? unit(x.ref!, state === 'waiting' ? 'ready' : state, { origin: 'catalog', fromCatalog: true }) : unit(own(x), state, why ? { why } : {}), onProfile: true }]));
+
+  assert.equal(next({ profile: null, hires: {} }).next, "an agent drafts this repository's profile (ask your agent)");
+  const someDrafted = { ...all('waiting', REVIEW) };
+  delete someDrafted.netcode;
+  someDrafted.qa = { unit: unit('qa@1.0.0', 'ready', { origin: 'catalog', fromCatalog: true }), onProfile: false };
+  assert.equal(next({ profile: profile('waiting', false, REVIEW), hires: someDrafted }).next, "an agent drafts 2 professionals and puts them on the profile's staff (ask your agent)");
+  assert.equal(hireStage(p, 'qa', { units: { profile: profile('waiting', false, REVIEW), hires: someDrafted }, board: b })!.label, "waiting for an agent to add it to this repository's profile");
+
+  const hire = next({ profile: profile('waiting', false, REVIEW), hires: all('waiting', REVIEW) });
+  assert.deepEqual([hire.next, hire.command], ["an agent hires this repository's profile (ask your agent)", 'lore profile hire eoh']);
+  assert.deepEqual(hire.also, { text: 'you approve 2 units, in the owner HUD', command: 'lore hud --owner' }, 'the catalog hires are approvable while the agents work');
+
+  const review = next({ profile: profile('waiting', true, REVIEW), hires: all('waiting', REVIEW) });
+  assert.deepEqual([review.next, review.tone], ['an independent review of 10 drafts: another agent session, or you (ask your agent)', 'agent']);
+  assert.equal(hireStage(p, 'ui', { units: { profile: null, hires: all('waiting', REVIEW) }, board: b })!.label, 'drafted · waiting for an independent review');
+  assert.equal(hireStage(p, 'ui', { units: { profile: null, hires: all('waiting', 'its last review (codex, 2026-12-13) asked for changes') }, board: b })!.label, 'drafted · its review asked for changes');
+
+  const approve = next({ profile: profile('ready', true), hires: all('ready') });
+  assert.deepEqual([approve.next, approve.tone, approve.command, approve.also], ['you approve 12 units, in the owner HUD', 'you', 'lore hud --owner', undefined]);
+  assert.equal(hireStage(p, 'ui', { units: { profile: null, hires: all('ready') }, board: b })!.label, 'drafted and reviewed · ready for your approval');
+  assert.equal(hireStage(p, 'qa', { units: { profile: null, hires: all('ready') }, board: b })!.label, 'ready for your approval', 'a catalog unit needs no review');
+
+  assert.equal(next({ profile: profile('approved', true), hires: all('approved') }, 'ready').next, 'you activate the staff, in the owner HUD');
+  assert.equal(next({ profile: profile('approved', true), hires: all('approved') }, 'blocked').next, 'see Activation and Units, below', 'never a dead end: the sections that say why');
+  const done = next({ profile: profile('active', true), hires: all('active') }, 'current');
+  assert.deepEqual([done.hired, done.active, done.next, done.tone], [11, 11, 'nothing: every hire is at work', 'done']);
+  assert.deepEqual(hireStage(p, 'ui', { units: { profile: null, hires: all('active') }, board: b }), { stage: 'active', label: 'active', tone: 'done' });
+});
+
+test("a draft that isn't on the profile's staff yet says so", () => {
+  const p = eoh();
+  const units: HireUnits = { profile: null, hires: { ui: { unit: unit('designer/ui@1.0.0', 'ready'), onProfile: false } } };
+  assert.deepEqual(hireStage(p, 'ui', { units, board: board() }), {
+    stage: 'ready',
+    label: "drafted and reviewed · ready for your approval · not on this repository's profile yet",
+    tone: 'you',
+  });
+});
+
+test("the owner's live state: a catalog profile hired with approvals waiting, five hires without a card", () => {
+  const p = eoh();
+  // project.json hires game@1.0.0, which staffs the level designer; its approvals wait in the owner HUD.
+  const units: HireUnits = { profile: null, hires: { level: { unit: unit('designer/level@1.0.0', 'ready', { origin: 'catalog', fromCatalog: true }), onProfile: true }, qa: { unit: unit('qa@1.0.0', 'ready', { origin: 'catalog', fromCatalog: true }), onProfile: false } } };
+  const listed = ['game@1.0.0', 'designer@1.0.0', 'designer/level@1.0.0', 'qa/playtest@1.0.0', 'qa@1.0.0'];
+  const s = hiringSummary(p, { units, board: board(), activation: 'blocked', ready: listed, listed })!;
+  assert.deepEqual(s, {
+    hired: 11,
+    active: 0,
+    next: 'ask your agent to apply the choices (5 hires without a card)',
+    command: 'lore probe apply',
+    tone: 'agent',
+    also: { text: 'you approve 5 units, in the owner HUD', command: 'lore hud --owner' },
+  });
+  assert.deepEqual(hireStage(p, 'level', { units, board: board() }), { stage: 'ready', label: 'ready for your approval', tone: 'you' });
+  assert.equal(hireStage(p, 'qa', { units, board: board() })!.stage, 'profile', 'qa isn’t on game@1.0.0’s staff: it waits for the repository’s profile');
+});
+
+test("a unit no hired profile staffs is never offered for approval: the owner HUD has no Approve for it yet", () => {
+  const p = eoh();
+  const units: HireUnits = { profile: { ...unit('eoh@1.0.0', 'ready', { kind: 'profile' }), hired: false }, hires: { ui: { unit: unit('designer/ui@1.0.0', 'ready'), onProfile: true } } };
+  assert.deepEqual(hireStage(p, 'ui', { units, board: board(), listed: [] }), {
+    stage: 'ready',
+    label: "drafted and reviewed · you approve it once this repository's profile is hired",
+    tone: 'agent',
+  });
+  assert.equal(hireStage(p, 'ui', { units, board: board(), listed: ['designer/ui@1.0.0'] })!.label, 'drafted and reviewed · ready for your approval');
+  const s = hiringSummary(p, { units, board: board(), listed: [] })!;
+  assert.equal(s.also, undefined, 'nothing to approve where the owner can reach it');
+  assert.equal(hiringSummary(p, { units, board: board(), listed: ['designer/ui@1.0.0', 'eoh@1.0.0'] })!.also?.text, 'you approve 2 units, in the owner HUD');
 });

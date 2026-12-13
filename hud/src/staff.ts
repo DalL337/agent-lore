@@ -9,16 +9,18 @@
 // gives the commands the owner runs at a terminal. Agents can read all of
 // it; none of it acts for them.
 
-import { CARD_STATE, CHOICE_LABEL, CHOSEN_LABEL, choiceToast, hiredNote, proposalHint, rowOrder, rowSummary, settled, unchosen, whoChose } from '../shared/proposal.ts';
+import { CARD_STATE, CHOICE_LABEL, CHOSEN_LABEL, choiceToast, hiredNote, hireStage, hiringSummary, proposalHint, rowOrder, rowSummary, settled, unchosen, whoChose } from '../shared/proposal.ts';
+import type { HiredNote, HireStage, StageContext } from '../shared/proposal.ts';
 import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, ProposedProfessional, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
 import { toast } from './actions.ts';
 import { api, ownerSession, setOwnerSession } from './api.ts';
 import { h, localStamp, mount, type Child } from './dom.ts';
 import { openUnit } from './drawer.ts';
 import { renderMarkdown } from './markdown.ts';
-import { rerender, state } from './state.ts';
+import { rerender, say, state } from './state.ts';
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+/** An error from the server, its commands run the way this repository runs LORE. */
+const message = (err: unknown) => say(err instanceof Error ? err.message : String(err));
 
 export const STATE_LED: Record<UnitState, Led> = {
   active: 'green',
@@ -119,15 +121,16 @@ export function staffAttention(): number {
 
 /** A command to run, with a click to copy it. */
 function command(text: string): HTMLElement {
+  const shown = say(text);
   return h(
     'button',
     {
       type: 'button',
       class: 'cmd',
       title: 'Copy',
-      onclick: () => void navigator.clipboard?.writeText(text).then(() => toast('Copied')),
+      onclick: () => void navigator.clipboard?.writeText(shown).then(() => toast('Copied')),
     },
-    h('code', null, text),
+    h('code', null, shown),
   );
 }
 
@@ -165,7 +168,7 @@ function ownerNote(): HTMLElement {
   return h(
     'div',
     { class: 'owner-note' },
-    state.pairError ? h('div', { class: 'banner banner-error' }, state.pairError) : null,
+    state.pairError ? h('div', { class: 'banner banner-error' }, say(state.pairError)) : null,
     desk
       ? h('p', { class: 'hint hint-amber' }, 'This is the owner HUD, but this tab is not the one it paired. Press Enter in its terminal for a tab that can act for you.')
       : h(
@@ -210,7 +213,8 @@ const typed = new Map<string, string>();
 export function renderStaff(el: HTMLElement) {
   // A choice playing out (its button's new words, then the fold) holds the panel still; it renders when that's done.
   if (holding) return;
-  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError, [...reopened]]);
+  const cards = Object.values(state.staff?.proposal?.applied?.cards ?? {}).map((id) => state.board?.cards.find((c) => c.id === id)?.column ?? '');
+  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError, [...reopened], state.meta?.cli, cards]);
   if (signature === rendered && el.childElementCount) return;
   rendered = signature;
   const v = state.staff;
@@ -224,10 +228,11 @@ export function renderStaff(el: HTMLElement) {
           requests(v),
           problems(v),
           // A proposal still waiting for choices, or for hires' cards, comes before the rest; a settled one stays below, for reference.
-          v.proposal && !settled(v.proposal) ? proposal(v.proposal) : null,
+          v.proposal && !settled(v.proposal) ? proposal(v.proposal, v) : null,
+          hiredSection(v),
           ...(v.activation.state === 'ready' ? [activation(v), units(v)] : [units(v), activation(v)]),
           roles(v),
-          v.proposal && settled(v.proposal) ? proposal(v.proposal) : null,
+          v.proposal && settled(v.proposal) ? proposal(v.proposal, v) : null,
           ledger(v),
         ]
       : state.staffError
@@ -242,13 +247,43 @@ function problems(v: StaffView): Child {
       ? h(
           'div',
           { class: 'banner banner-error' },
-          h('strong', null, `${v.problems.length} problem${v.problems.length === 1 ? '' : 's'} \`lore check\` fails on`),
-          h('ul', null, v.problems.map((p) => h('li', null, p))),
+          h('strong', null, say(`${v.problems.length} problem${v.problems.length === 1 ? '' : 's'} \`lore check\` fails on`)),
+          h('ul', null, v.problems.map((p) => h('li', null, say(p)))),
           "Don't rely on the roles they touch until they're settled.",
         )
       : null,
-    v.warnings.length ? h('div', { class: 'hint hint-amber' }, h('ul', null, v.warnings.map((w) => h('li', null, w)))) : null,
+    v.warnings.length ? h('div', { class: 'hint hint-amber' }, h('ul', null, v.warnings.map((w) => h('li', null, say(w))))) : null,
   ];
+}
+
+/** The owner's hires by name, each with where it stands. */
+function hireList(v: StaffView, list: HiredNote['hires']): HTMLElement | null {
+  if (!list.length) return null;
+  return h(
+    'ul',
+    { class: 'plain hired-list' },
+    list.map((x) =>
+      h(
+        'li',
+        null,
+        h('span', { class: 'choice-state', 'data-choice': 'hire' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), x.title),
+        stageTag(v.proposal ? hireStage(v.proposal, x.id, stageContext(v)) : null, x.onBoard),
+      ),
+    ),
+  );
+}
+
+/**
+ * Once project.json hires a profile, Activation has its own section; the
+ * owner's hires from the proposal keep theirs, above it, each with where it
+ * stands and the one next step. (Before then, the Hired section is this.)
+ */
+function hiredSection(v: StaffView): HTMLElement | null {
+  if (v.activation.state === 'none' || !v.proposal) return null;
+  const list = hiredNote(v.project, v.proposal).hires;
+  if (!list.length) return null;
+  const n = list.length;
+  return section('Hired', h('p', { class: 'muted' }, `You hired ${n === 1 ? 'one professional' : `${n} professionals`} from the proposed staff:`), hireList(v, list), hiringLine(v.proposal, v));
 }
 
 /** The activation section, with an id a request's Open button scrolls to. */
@@ -265,26 +300,14 @@ function activationSection(v: StaffView): HTMLElement {
     const probe = (or: boolean): Child =>
       v.proposal
         ? `${or ? 'Or choose' : 'Choose'} from the proposed staff in this panel.`
-        : [`${or ? 'Or ask' : 'Ask'} an agent to probe this repository and propose the professionals its work could use: it runs `, h('span', { class: 'mono' }, 'lore probe'), '.'];
+        : [`${or ? 'Or ask' : 'Ask'} an agent to probe this repository and propose the professionals its work could use: it runs `, h('span', { class: 'mono' }, say('lore probe')), '.'];
     // The owner's hires in a proposal, by name with their cards: recorded choices, and what puts them to work.
     const note = hiredNote(v.project, v.proposal);
     return section(
       'Hired',
       h('p', { class: 'muted' }, note.lead),
-      note.hires.length
-        ? h(
-            'ul',
-            { class: 'plain hired-list' },
-            note.hires.map((x) =>
-              h(
-                'li',
-                null,
-                h('span', { class: 'choice-state', 'data-choice': 'hire' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), x.title),
-                h('span', { class: 'card-state small', 'data-card': x.onBoard ? 'board' : 'waiting' }, CARD_STATE[x.onBoard ? 'board' : 'waiting']),
-              ),
-            ),
-          )
-        : null,
+      hireList(v, note.hires),
+      v.proposal ? hiringLine(v.proposal, v) : null,
       note.tail ? h('p', { class: 'muted small' }, note.tail) : null,
       // Only what this repository's files point to is offered by name; nothing else is guessed.
       a.matches.length
@@ -315,7 +338,7 @@ function activationSection(v: StaffView): HTMLElement {
       const n = w.unapproved.length;
       return section('Activation', h('p', { class: 'muted' }, `Activating waits for your approval of ${n === 1 ? 'one unit' : `${n} units`}, under Units (${w.unapproved.join(', ')}).`));
     }
-    return section('Activation', h('p', { class: 'muted small' }, 'Not yet:'), h('pre', { class: 'lines' }, a.lines.join('\n')));
+    return section('Activation', h('p', { class: 'muted small' }, 'Not yet:'), h('pre', { class: 'lines' }, say(a.lines.join('\n'))));
   }
   return activationForm(a.plan);
 }
@@ -353,7 +376,7 @@ function activationForm(plan: StaffActivation): HTMLElement {
         for (const { c } of inputs) typed.delete(`${plan.key}:${c.word}`);
         toast('Activated');
       }
-      mount(result, h('pre', { class: `lines${out.ok ? '' : ' lines-error'}` }, out.lines.join('\n')));
+      mount(result, h('pre', { class: `lines${out.ok ? '' : ' lines-error'}` }, say(out.lines.join('\n'))));
       await loadStaff();
     } catch (err) {
       mount(result, h('div', { class: 'banner banner-error' }, message(err)));
@@ -431,7 +454,7 @@ function requestRow(r: OwnerRequest, paired: boolean): HTMLElement {
     try {
       const out = await api.decline(r.id, note.value.trim());
       if (out.ok) toast(stale ? 'Dismissed' : 'Declined');
-      else mount(result, h('pre', { class: 'lines lines-error' }, out.lines.join('\n')));
+      else mount(result, h('pre', { class: 'lines lines-error' }, say(out.lines.join('\n'))));
       await loadStaff();
     } catch (err) {
       mount(result, h('div', { class: 'banner banner-error' }, message(err)));
@@ -454,7 +477,7 @@ function requestRow(r: OwnerRequest, paired: boolean): HTMLElement {
     ),
     h('div', { class: 'muted small' }, `asked by ${r.by} · ${localStamp(r.at)}${r.kind === 'approve' ? ` · ${r.digest!.slice(7, 19)}` : ''}`),
     r.note ? h('div', { class: 'unit-why small' }, `“${r.note}”`) : null,
-    stale ? h('p', { class: 'hint hint-amber small' }, `Stale: ${r.closed?.note ?? 'it no longer matches'}. It can't be answered; dismiss it, and the agent asks again if it's still wanted.`) : null,
+    stale ? h('p', { class: 'hint hint-amber small' }, say(`Stale: ${r.closed?.note ?? 'it no longer matches'}. It can't be answered; dismiss it, and the agent asks again if it's still wanted.`)) : null,
     h(
       'form',
       {
@@ -567,7 +590,7 @@ async function choose(id: string, choice: ProposalChoice, row: HTMLElement, butt
   if (folded && !still()) folded.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
   // The reloaded proposal says what happens next; if it didn't reload, the server's own line still confirms the choice.
   const now = state.staff?.proposal;
-  toast(now?.choices[id]?.choice === choice ? choiceToast(now, id) : ((out as { lines: string[] } | null)?.lines[0] ?? 'Recorded.'));
+  toast(now?.choices[id]?.choice === choice ? choiceToast(now, id) : say((out as { lines: string[] } | null)?.lines[0] ?? 'Recorded.'));
   if (hadFocus) focusAfter(id);
 }
 
@@ -595,8 +618,35 @@ function reopen(id: string) {
 
 const evidence = (paths: string[]) => paths.map((e, i) => [i ? ', ' : '', h('span', { class: 'mono' }, e)]);
 
+/** What a hire's stage is read from: its unit, its card's column, and what the Units section lists. */
+const stageContext = (v: StaffView): StageContext => ({ units: v.hireUnits, board: state.board, listed: v.units.map((u) => u.ref) });
+
+/** Where a hire stands, after its Hired: from its unit, else its card (shared/proposal.ts hireStage). */
+function stageTag(stage: HireStage | null, onBoard: boolean): HTMLElement {
+  return stage
+    ? h('span', { class: 'hire-stage small', 'data-tone': stage.tone, 'data-stage': stage.stage }, stage.label)
+    : h('span', { class: 'card-state small', 'data-card': onBoard ? 'board' : 'waiting' }, CARD_STATE[onBoard ? 'board' : 'waiting']);
+}
+
+/** The hires at a glance: how many, how many at work, and the one next step, never a dead end. */
+function hiringLine(p: Proposal, v: StaffView): HTMLElement | null {
+  const ready = v.units.filter((u) => u.state === 'ready').map((u) => u.ref);
+  const s = hiringSummary(p, { ...stageContext(v), activation: v.activation.state, ready });
+  if (!s) return null;
+  const mono = (c: string) => h('span', { class: 'mono' }, say(c));
+  return h(
+    'p',
+    { class: 'hire-summary small', 'data-tone': s.tone },
+    h('strong', null, `${s.hired} hired · ${s.active} active`),
+    ` · next: ${s.next}`,
+    s.command ? (s.tone === 'you' ? [' (open it with ', mono(s.command), ')'] : [': it runs ', mono(s.command)]) : null,
+    '.',
+    s.also ? [' Open to you now: ', s.also.text, ' (open it with ', mono(s.also.command), ').'] : null,
+  );
+}
+
 /** A decided professional on one line: its state, its card for a hire, who chose and when, and Change. */
-function foldedRow(p: Proposal, x: ProposedProfessional): HTMLElement {
+function foldedRow(p: Proposal, x: ProposedProfessional, v: StaffView): HTMLElement {
   const s = rowSummary(p, x.id, localStamp)!;
   return h(
     'div',
@@ -604,11 +654,15 @@ function foldedRow(p: Proposal, x: ProposedProfessional): HTMLElement {
     h(
       'div',
       { class: 'fold-line' },
-      h('span', { class: 'unit-title' }, x.title),
-      h('span', { class: 'choice-state', 'data-choice': s.choice }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), s.label),
-      s.card ? h('span', { class: 'card-state small', 'data-card': s.card }, CARD_STATE[s.card]) : null,
-      h('span', { class: 'chosen-by small' }, `${s.when} · ${s.who}`),
+      h(
+        'div',
+        { class: 'fold-main' },
+        h('span', { class: 'unit-title' }, x.title),
+        h('span', { class: 'choice-state', 'data-choice': s.choice }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), s.label),
+        s.card ? stageTag(hireStage(p, x.id, stageContext(v)), s.card === 'board') : null,
+      ),
       h('button', { type: 'button', class: 'pill pill-quiet fold-change', 'aria-expanded': 'false', 'aria-label': `Change your choice for ${x.title}`, onclick: () => (holding ? undefined : reopen(x.id)) }, 'Change'),
+      h('span', { class: 'chosen-by small' }, `${s.when} · ${s.who}`),
     ),
   );
 }
@@ -657,7 +711,7 @@ function openRow(p: Proposal, x: ProposedProfessional): HTMLElement {
  * since nothing becomes active, so any tab can choose. The professionals
  * still to choose come first, expanded; each one decided folds to a line.
  */
-function proposal(p: Proposal): HTMLElement {
+function proposal(p: Proposal, v: StaffView): HTMLElement {
   if (reopenedFor !== p.at) {
     reopened.clear();
     reopenedFor = p.at;
@@ -667,12 +721,12 @@ function proposal(p: Proposal): HTMLElement {
     'Proposed staff',
     h('p', null, h('strong', null, p.kind.name), h('span', { class: 'muted small' }, ` · an agent's reading of the repository (${p.by}, ${localStamp(p.at)}): evidence, not fact`)),
     h('p', { class: 'muted small' }, 'Evidence: ', evidence(p.kind.evidence)),
-    h('div', { class: 'unit-list' }, rowOrder(p).map((x) => (p.choices[x.id] && !reopened.has(x.id) ? foldedRow(p, x) : openRow(p, x)))),
+    h('div', { class: 'unit-list' }, rowOrder(p).map((x) => (p.choices[x.id] && !reopened.has(x.id) ? foldedRow(p, x, v) : openRow(p, x)))),
     h(
       'p',
       { class: hint.tone === 'quiet' ? 'muted small' : `hint${hint.tone === 'todo' ? ' hint-amber' : ''}` },
       hint.text,
-      hint.command ? h('span', { class: 'mono' }, hint.command) : null,
+      hint.command ? h('span', { class: 'mono' }, say(hint.command)) : null,
       hint.after ?? null,
     ),
   );
@@ -752,7 +806,7 @@ function approveSeveral(ready: StaffUnit[]): HTMLElement {
       await loadOwner();
     }
     if (approved) toast(`Approved ${approved === 1 ? 'one unit' : `${approved} units`}`);
-    if (failed.length) mount(result, h('pre', { class: 'lines lines-error' }, failed.join('\n')));
+    if (failed.length) mount(result, h('pre', { class: 'lines lines-error' }, say(failed.join('\n'))));
     button.removeAttribute('data-busy');
     // Each approval is its own act; what's left to approve renders from the new state.
     if (approved) await loadStaff();
@@ -863,7 +917,7 @@ export async function renderUnitPage(body: HTMLElement, ref: string, current: ()
       ),
       d.compared ? section(`Against ${d.compared.with}, which the lock holds`, diffLines(d.compared.lines)) : null,
       d.issues.length
-        ? h('div', { class: 'banner banner-error' }, h('ul', null, d.issues.map((i) => h('li', null, `${i.level}: ${i.message}${i.at ? ` (${i.at})` : ''}`))))
+        ? h('div', { class: 'banner banner-error' }, h('ul', null, d.issues.map((i) => h('li', null, say(`${i.level}: ${i.message}${i.at ? ` (${i.at})` : ''}`)))))
         : null,
       d.description ? h('p', null, d.description) : null,
       d.limitations ? h('p', { class: 'hint hint-amber' }, `Limitations: ${d.limitations}`) : null,
@@ -917,7 +971,7 @@ export async function renderUnitPage(body: HTMLElement, ref: string, current: ()
 function approval(d: StaffUnitDetail, body: HTMLElement, current: () => boolean): Child {
   if (d.state === 'active') return h('p', { class: 'hint' }, 'Active: the lock holds it at this digest.');
   if (d.state === 'approved') return h('p', { class: 'hint' }, `Approved ${localStamp(d.approved)}. Activating puts it to work.`);
-  if (!d.approvable) return d.why ? h('p', { class: 'hint hint-amber' }, d.why.replace(/^it /, 'It ')) : null;
+  if (!d.approvable) return d.why ? h('p', { class: 'hint hint-amber' }, say(d.why.replace(/^it /, 'It '))) : null;
   const paired = state.owner.paired;
   const result = h('div', { class: 'act-result' });
   const input = h('input', {
@@ -940,7 +994,7 @@ function approval(d: StaffUnitDetail, body: HTMLElement, current: () => boolean)
         if (current()) await renderUnitPage(body, d.ref, current);
         return;
       }
-      mount(result, h('pre', { class: 'lines lines-error' }, out.lines.join('\n')));
+      mount(result, h('pre', { class: 'lines lines-error' }, say(out.lines.join('\n'))));
     } catch (err) {
       mount(result, h('div', { class: 'banner banner-error' }, message(err)));
       await loadOwner();

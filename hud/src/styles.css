@@ -1874,23 +1874,54 @@ body.drawer-push main {
   padding: 6px 8px 6px 11px;
 }
 
+/* The line wraps on the left; Change stays on the right at any drawer width; who chose and when sits under it. */
 .fold-line {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px 10px;
 }
 
-.fold-line .unit-title {
+.fold-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.fold-main .unit-title {
   flex: 0 1 auto;
 }
 
-/* Who chose and when sits under the line, so Change stays beside the state at any drawer width. */
-.fold-line .chosen-by {
-  order: 10;
-  flex-basis: 100%;
+.fold-line .fold-change {
+  grid-column: 2;
+  grid-row: 1 / span 2;
   margin-left: 0;
 }
+
+.fold-line .chosen-by {
+  grid-column: 1;
+  grid-row: 2;
+  margin-left: 0;
+}
+
+/* Where a hire stands: green at work, blue your step, amber an agent's step, dim waiting. */
+.hire-stage[data-tone='done'] { color: #8be0a8; }
+.hire-stage[data-tone='you'] { color: #90caf9; font-weight: 600; }
+.hire-stage[data-tone='agent'] { color: #ffd479; }
+.hire-stage[data-tone='wait'] { color: var(--text-dim); }
+
+.hire-summary {
+  margin: 6px 0 8px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  border-left: 2px solid var(--led-empty);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.hire-summary[data-tone='agent'] { border-left-color: var(--led-amber); }
+.hire-summary[data-tone='you'] { border-left-color: var(--led-blue); }
+.hire-summary[data-tone='done'] { border-left-color: var(--led-green); }
 
 .choice-state {
   display: inline-flex;
