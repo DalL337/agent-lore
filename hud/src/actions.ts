@@ -13,10 +13,13 @@ export function toast(text: string, kind: 'info' | 'error' = 'info') {
     host = h('div', { id: 'toasts', 'aria-live': 'polite' });
     document.body.append(host);
   }
-  const el = h('div', { class: `toast toast-${kind}` }, text);
+  // A sentence or two wraps, and stays up long enough to read (about 18 characters a second, 8s at most).
+  const wide = text.length > 60;
+  const el = h('div', { class: `toast toast-${kind}${wide ? ' toast-wide' : ''}` }, text);
   host.append(el);
-  setTimeout(() => el.classList.add('toast-out'), kind === 'error' ? 6000 : 2600);
-  setTimeout(() => el.remove(), kind === 'error' ? 6400 : 3000);
+  const stay = kind === 'error' ? 6000 : Math.min(8000, Math.max(2600, text.length * 55));
+  setTimeout(() => el.classList.add('toast-out'), stay);
+  setTimeout(() => el.remove(), stay + 400);
 }
 
 export async function loadMeta() {

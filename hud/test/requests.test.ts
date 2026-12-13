@@ -163,6 +163,7 @@ test('--wait returns when the owner answers, or when the time is up; the brief r
   assert.match(answerOf(timedOut[0]), /^Still waiting in the owner HUD: approve shop@1\.0\.0/);
 
   assert.match(requestLines(data, load(), 'lore').join('\n'), /^Requests waiting in the owner HUD: 1: approve shop@1\.0\.0 at sha256:\w{12} \(asked by claude-a\)\. The owner answers them there/);
+  assert.match(requestLines(data, load(), 'node .lore/lore.mjs').join('\n'), /The owner answers them there \(`node \.lore\/lore\.mjs hud --owner` in their own terminal\)\.$/m, 'a per-project install: the command that runs there');
   const waiting = waitForRequests(data, ids, load, 10_000, 20);
   setTimeout(() => void approve({ set: load(), gate: owner }, ['shop']), 50);
   const answered = await waiting;

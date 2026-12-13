@@ -7,9 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { columnWithRole } from '../shared/boardOps.ts';
 import { inboxItems } from '../shared/inbox.ts';
+import { hiresWithoutCards } from '../shared/proposal.ts';
 import type { Board, HudMeta } from '../shared/types.ts';
 import { createBoardStore } from './board.ts';
-import { boardIgnored, defaultPortFor, display, listPolicies, resolveConfig, type HudConfig } from './config.ts';
+import { boardIgnored, cliIn, defaultPortFor, display, listPolicies, resolveConfig, type HudConfig } from './config.ts';
 import { createHudServer, type StaffApi } from './http.ts';
 import { applyPlan, pending, planInit, readConfig } from './init.ts';
 import { clearInstance, getJson, liveInstance, stopInstance, writeInstance, type HudInstance } from './instance.ts';
@@ -24,7 +25,7 @@ import { applyProposal, chooseInHud, latestProposal, PROBE_DIR, unchosen } from 
 import { declineRequest, readRequests, requestLines, REQUESTS_DIR, settleRequests } from './profiles/requests.ts';
 import { doneRefusal, openTasks, TASKS_DIR } from './profiles/tasks.ts';
 import { createRepoState } from './repo.ts';
-import { activateInHud, approveInHud, staffView, taskViews, unitDetail } from './staff.ts';
+import { activateInHud, approveInHud, hireUnits, staffView, taskViews, unitDetail } from './staff.ts';
 
 export { getJson, resolveConfig, type HudConfig, type HudInstance };
 export { applyPlan, checkouts, checkRepo, describePlan, InitError, locate, pending, planInit, planWorktree, suiteDrift, type InitPlan } from './init.ts';
@@ -208,16 +209,17 @@ function staffApi(config: HudConfig, packageDir: string | null): StaffApi {
     view() {
       const set = load();
       const requests = settleRequests(config.dataDir, set).filter((r) => r.state === 'open' || r.state === 'stale');
-      return { ...staffView(set), proposal: latestProposal(config.dataDir)?.proposal ?? null, requests };
+      const proposal = latestProposal(config.dataDir)?.proposal ?? null;
+      return { ...staffView(set), proposal, hireUnits: proposal ? hireUnits(set, proposal) : null, requests };
     },
     decline: (id, note) => declineRequest(config.dataDir, id, note),
     choose: (id, choice) => chooseInHud(config.dataDir, id, choice),
     unit: (ref) => unitDetail(load(), ref),
     tasks: (card) => taskViews(tasksDirOf(config), profilesRootOf(config), card),
-    approve: (ref, digest, typed) => approveInHud({ set: load(), suiteDir }, ref, digest, typed),
-    async activate(key, answers) {
+    approve: (units) => approveInHud({ set: load(), suiteDir }, units),
+    async activate(key, loosen) {
       const set = load();
-      const outcome = await activateInHud({ set, suiteDir }, key, answers);
+      const outcome = await activateInHud({ set, suiteDir }, key, loosen);
       if (!outcome.regenerate || !suiteDir) return outcome;
       try {
         const planned = planInit({ cwd: set.root, suiteDir, packageDir: packageDir!, sync: true });
@@ -247,6 +249,7 @@ function services(config: HudConfig, version: string, owner = false) {
     version,
     pid: process.pid,
     owner,
+    cli: cliIn(config),
   });
   return { board, journals, meta };
 }
@@ -357,6 +360,12 @@ function staffLines(config: HudConfig, cli: string): string[] {
     const hires = proposed.professionals.filter((x) => proposed.choices[x.id]?.choice === 'hire').length;
     if (left) out.push(`Proposed staff (${clip(proposed.kind.name, 60)}): ${left} of ${proposed.professionals.length} still to choose. The owner chooses in the HUD's Staff panel, or tells you and you record it (\`${cli} probe show\`).`);
     else if (hires && !proposed.applied) out.push(`Proposed staff: the owner chose ${hires} to hire. \`${cli} probe apply --by YOUR-ID\` adds their cards to the board.`);
+    else {
+      // Hires chosen after the last apply have no card yet; applying again adds only theirs.
+      const missing = hiresWithoutCards(proposed);
+      const one = missing.length === 1;
+      if (missing.length) out.push(`Proposed staff: ${missing.length} of the owner's hires ${one ? 'has' : 'have'} no card yet (${clip(missing.map((x) => x.title).join(', '), 120)}). \`${cli} probe apply --by YOUR-ID\` adds only ${one ? 'its card' : 'theirs'}.`);
+    }
   }
   const acts = ownerActs(status.ledger, new Date());
   if (acts.length) out.push(`Owner acts in the ledger, last 14 days: ${acts.slice(0, MAX_ACTS).join(' · ')}${acts.length > MAX_ACTS ? ` · +${acts.length - MAX_ACTS}` : ''}`);

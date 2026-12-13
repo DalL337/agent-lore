@@ -6,6 +6,7 @@
 import type { TaskStatus, TaskView } from '../shared/types.ts';
 import { api } from './api.ts';
 import { h, localStamp, mount } from './dom.ts';
+import { say } from './state.ts';
 
 const MARK: Record<TaskStatus, string> = { pending: '○', satisfied: '✓', failed: '✗', blocked: '⊘', 'n/a': '–', excepted: '≈' };
 
@@ -32,14 +33,14 @@ function task(t: TaskView): HTMLElement {
         ? t.roles.map((r) => h('span', { class: 'chip', title: r.why }, h('span', { class: 'mono' }, r.label), ` · ${r.professional}`))
         : h('span', { class: 'muted small' }, 'No role applies: core rules alone.'),
     ),
-    t.roles.flatMap((r) => r.blocked.map((b) => h('p', { class: 'hint hint-amber small' }, `${r.label} is blocked: ${b}`))),
+    t.roles.flatMap((r) => r.blocked.map((b) => h('p', { class: 'hint hint-amber small' }, say(`${r.label} is blocked: ${b}`)))),
     t.closed
       ? h('p', { class: 'hint small' }, `Closed ${localStamp(t.closed.at)} by ${t.closed.by}.`)
       : t.blockers.length
-        ? h('div', { class: 'hint hint-amber small' }, 'Also keeps it open:', h('ul', { class: 'plain' }, t.blockers.map((o) => h('li', null, o))))
+        ? h('div', { class: 'hint hint-amber small' }, 'Also keeps it open:', h('ul', { class: 'plain' }, t.blockers.map((o) => h('li', null, say(o)))))
         : t.openMusts
           ? null
-          : h('p', { class: 'hint small' }, 'Nothing keeps it open: whoever works on it closes it (`lore task close`), and the card can then move to Done.'),
+          : h('p', { class: 'hint small' }, say('Nothing keeps it open: whoever works on it closes it (`lore task close`), and the card can then move to Done.')),
     h(
       'div',
       { class: 'task-items' },
@@ -68,7 +69,7 @@ function task(t: TaskView): HTMLElement {
     t.conflicts.length
       ? h('ul', { class: 'plain small' }, t.conflicts.map((c) => h('li', null, `conflict #${c.n}: ${c.between.join(' ~ ')}: ${c.note}${c.settled ? ' · decided' : ' · waits for the owner'}`)))
       : null,
-    h('p', { class: 'muted small mono task-claim' }, t.claim),
+    h('p', { class: 'muted small mono task-claim' }, say(t.claim)),
   );
 }
 

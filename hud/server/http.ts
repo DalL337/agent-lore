@@ -27,9 +27,10 @@ export interface StaffApi {
   view(): StaffView;
   unit(ref: string): StaffUnitDetail | null;
   tasks(card: string): TaskView[];
-  /** `approved`: this call recorded a new approval. */
-  approve(ref: string, digest: string, typed: string): Promise<{ ok: boolean; lines: string[]; approved: boolean }>;
-  activate(key: string, answers: Record<string, string>): Promise<{ ok: boolean; lines: string[] }>;
+  /** Units at the digests the page showed, all or none. `approved`: the refs this call recorded. */
+  approve(units: { ref: string; digest: string }[]): Promise<{ ok: boolean; lines: string[]; approved: string[] }>;
+  /** The plan the page showed (its key); `loosen`: the owner's own confirmation of what it lets go of. */
+  activate(key: string, loosen: boolean): Promise<{ ok: boolean; lines: string[] }>;
   /** The owner declines an agent's request, or dismisses a stale one (docs/plans/chat-and-probe.md, part 2). */
   decline(id: string, note: string | undefined): { ok: boolean; lines: string[] };
   /** The owner's choice for one proposed professional. Not an owner-gated act: nothing becomes active (Q2). */
@@ -290,15 +291,18 @@ export function createHudServer(ctx: HudContext): { server: Server; close(): Pro
       case 'POST /staff/approve': {
         const desk = ownerOnly(req);
         const b = await readJson(req);
-        const outcome = await ctx.staff.approve(String(b.ref ?? ''), String(b.digest ?? ''), String(b.typed ?? ''));
-        if (outcome.approved) desk.acted(`approved ${b.ref} in the HUD`);
+        // { units: [{ ref, digest }] }, or one unit as { ref, digest }.
+        const picks: unknown[] = Array.isArray(b.units) ? b.units : b.ref !== undefined ? [{ ref: b.ref, digest: b.digest }] : [];
+        const units = picks.map((p) => (p && typeof p === 'object' ? (p as Record<string, unknown>) : {})).map((p) => ({ ref: String(p.ref ?? ''), digest: String(p.digest ?? '') }));
+        const outcome = await ctx.staff.approve(units);
+        for (const ref of outcome.approved) desk.acted(`approved ${ref} in the HUD`);
         return send(res, 200, outcome);
       }
       case 'POST /staff/activate': {
         const desk = ownerOnly(req);
         const b = await readJson(req);
-        const answers = b.answers && typeof b.answers === 'object' ? (b.answers as Record<string, string>) : {};
-        const outcome = await ctx.staff.activate(String(b.key ?? ''), answers);
+        // Only the JSON value true confirms letting go of requirements: no string, number or other truthy value does.
+        const outcome = await ctx.staff.activate(String(b.key ?? ''), b.loosen === true);
         if (outcome.ok) desk.acted('activated the staff in the HUD');
         return send(res, 200, outcome);
       }

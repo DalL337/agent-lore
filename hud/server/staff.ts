@@ -14,6 +14,8 @@
 
 import type {
   DiffLine,
+  HireUnits,
+  Proposal,
   StaffActivation,
   StaffMatch,
   StaffReview,
@@ -42,7 +44,7 @@ import { lockStatus, requirementSummary, type Lock } from './profiles/lock.ts';
 import { readProject } from './profiles/project.ts';
 import { resolve } from './profiles/resolve.ts';
 import { discover, evidenceText } from './profiles/staffing.ts';
-import { DOCS, order, type Requirement, type Unit } from './profiles/schema.ts';
+import { compareVersions, DOCS, order, type Requirement, type Unit } from './profiles/schema.ts';
 import { labeller, openFor, readTasks, sayBlock, claimSuffix } from './profiles/tasks.ts';
 import { ancestry, lookup, type RepoUnits } from './profiles/units.ts';
 
@@ -114,7 +116,6 @@ function activationOf(set: RepoUnits, plan: ActivationPlan): StaffActivation {
   ];
   const locked = new Set((current?.units ?? []).map((u) => u.ref));
   const now = new Set(res.units.map((u) => u.ref));
-  const n = plan.loosens.length;
   return {
     key: plan.key,
     hired: res.hired,
@@ -127,14 +128,53 @@ function activationOf(set: RepoUnits, plan: ActivationPlan): StaffActivation {
     waivers: plan.waivers.lines.slice(1).map((l) => l.trim()),
     roles: res.roles.map((r) => ({ key: r.key, professional: r.professional })),
     loosens: plan.loosens,
-    confirm: [
-      ...(n ? [{ word: 'loosen', question: `This lets go of ${n} requirement${n === 1 ? '' : 's'} (${plan.loosens.join(', ')}).` }] : []),
-      { word: 'activate', question: 'Activate this staff?' },
-    ],
   };
 }
 
 /** The Staff panel: the lock and its roles, each unit hired or locked and where it stands, and what activating would do. */
+/**
+ * Where a proposal's hires have got to in lore/profiles/, for the Staff
+ * panel to say where each one stands. This repository's own profile is the
+ * one project.json hires, else the newest drafted here. A hire from the
+ * catalog is its catalog unit; one to specialize or write is the unit drafted
+ * under the id `lore probe apply`'s card suggests (`<base>/<id>`, or `<id>`),
+ * newest version first. A draft under another id isn't found: the panel then
+ * says the agent hasn't drafted it, the nearest honest reading.
+ */
+export function hireUnits(set: RepoUnits, p: Proposal): HireUnits {
+  const status = lockStatus(set.root, set.labels.project);
+  const summary = (u: Unit) => unitSummary(set, status.ledger, status.file.lock, suspensions(status.ledger), u);
+  const project = readProject(set.projectDir, set.labels.project, set.reserved);
+  const hired = new Set(project.config?.profiles ?? []);
+  const newest = (units: Unit[]) => [...units].sort((a, b) => compareVersions(a.version, b.version)).at(-1);
+  const own = set.units.filter((u) => u.origin === 'project' && u.kind === 'profile');
+  const profile = newest(own.filter((u) => hired.has(u.ref))) ?? newest(own);
+  // Who staffs what: every profile project.json hires, then the one drafted here. The first to staff an id is its profile.
+  const staffing = [...set.units.filter((u) => u.kind === 'profile' && hired.has(u.ref)), ...(profile && !hired.has(profile.ref) ? [profile] : [])];
+  const staffedBy = new Map<string, { profile: Unit; ref: string }>();
+  for (const u of staffing) {
+    if (u.manifest?.kind !== 'profile') continue;
+    for (const x of u.manifest.staff) if (!staffedBy.has(idOf(x.professional))) staffedBy.set(idOf(x.professional), { profile: u, ref: x.professional });
+  }
+  const hires: HireUnits['hires'] = {};
+  for (const x of p.professionals) {
+    if (p.choices[x.id]?.choice !== 'hire') continue;
+    const ids = x.from === 'base' && x.ref ? [`${idOf(x.ref)}/${x.id}`, x.id] : [x.id];
+    const unit =
+      x.from === 'catalog'
+        ? x.ref
+          ? set.find(x.ref)
+          : undefined
+        : newest(set.units.filter((u) => u.origin === 'project' && u.kind === 'professional' && ids.includes(u.id)));
+    const by = unit ? staffedBy.get(unit.id) : undefined;
+    // What one Approve covers: the profile that staffs it, the professional at the version it names, and its bases.
+    const pro = by ? (set.find(by.ref) ?? unit!) : undefined;
+    const needs = by && pro ? [...new Map([by.profile, pro, ...ancestry(pro, set)].map((u) => [u.ref, u])).values()] : [];
+    hires[x.id] = { ...(unit ? { unit: summary(unit) } : {}), onProfile: Boolean(by), ...(needs.length ? { needs: needs.map(summary) } : {}) };
+  }
+  return { profile: profile ? { ...summary(profile), hired: hired.has(profile.ref) } : null, hires };
+}
+
 export function staffView(set: RepoUnits, now = new Date()): StaffView {
   const status = lockStatus(set.root, set.labels.project);
   const { ledger } = status;
@@ -325,14 +365,13 @@ export function taskViews(tasksDir: string, root: string, card: string): TaskVie
 }
 
 // ── The owner's acts in the HUD ─────────────────────────────────────
-
-/** The owner HUD's gate: it answers each question with what the owner typed for its word. */
-function typedGate(answers: Record<string, string>): Gate {
-  return {
-    terminal: true,
-    ask: async (question) => answers[/Type "([^"]+)"/.exec(question)?.[1] ?? ''] ?? '',
-  };
-}
+//
+// In the owner HUD's paired tab, approving and activating are one click
+// each (owner ruling, 2026-12-12): the click is the owner's answer. The acts
+// still run lifecycle.ts's approve and activate, through a gate that answers
+// only what the click covers: each unit at the digest the page showed, the
+// plan the page showed (its key), and letting go of requirements only with
+// its own confirmation (`loosen: true`). The terminal keeps its typed words.
 
 export interface HudAct {
   set: RepoUnits;
@@ -340,23 +379,68 @@ export interface HudAct {
   now?: () => Date;
 }
 
-/** Approve one unit at the digest the page showed, with its id typed as at the terminal. */
-export async function approveInHud(act: HudAct, ref: string, digest: string, typed: string): Promise<Outcome & { approved: boolean }> {
-  const unit = act.set.find(ref);
-  if (!unit) return { ok: false, approved: false, lines: [`No profile or professional ${ref} here any more.`] };
-  if (unit.digest !== digest) {
-    return { ok: false, approved: false, lines: [`${ref} changed after the page showed it (now ${shortDigest(unit.digest)}): look at it again before approving.`] };
+/** The most units one click approves: a hire needs its profile, itself and its bases; the Units form, every unit waiting. */
+export const MAX_APPROVE = 64;
+
+/**
+ * Approve units at the digests the page showed, in one act: all of them, or
+ * none. A unit gone, changed since the page showed it, or not approvable yet
+ * refuses the whole click, so what's approved is exactly what was shown.
+ * `approved`: the refs this call recorded (one already approved records nothing).
+ */
+export async function approveInHud(act: HudAct, picks: { ref: string; digest: string }[]): Promise<Outcome & { approved: string[] }> {
+  const refused = (lines: string[]) => ({ ok: false, approved: [], lines });
+  const wanted = [...new Map(picks.map((p) => [`${p.ref} ${p.digest}`, p])).values()];
+  if (!wanted.length) return refused(['Nothing to approve: each unit is named at the digest the page showed.']);
+  if (wanted.length > MAX_APPROVE) return refused([`At most ${MAX_APPROVE} units in one approval.`]);
+  const units: Unit[] = [];
+  for (const p of wanted) {
+    const unit = act.set.find(p.ref);
+    if (!unit) return refused([`No profile or professional ${p.ref} here any more. Nothing was approved.`]);
+    if (unit.digest !== p.digest) {
+      return refused([`${p.ref} changed after the page showed it (now ${shortDigest(unit.digest)}): look at it again before approving. Nothing was approved.`]);
+    }
+    units.push(unit);
   }
-  if (typed.trim() !== unit.id) return { ok: false, approved: false, lines: [`Type ${unit.id} to approve ${ref}.`] };
   const ledgerNow = () => lockStatus(act.set.root, act.set.labels.project).ledger;
-  if (approvalOf(ledgerNow(), digest)) return { ok: true, approved: false, lines: [`${ref} is already approved at ${shortDigest(digest)}.`] };
-  const outcome = await approve({ set: act.set, gate: typedGate({ [unit.id]: typed.trim() }), suiteDir: act.suiteDir, now: act.now, via: 'hud' }, [ref]);
-  const approved = Boolean(approvalOf(ledgerNow(), digest));
-  return { ...outcome, ok: outcome.ok && approved, approved };
+  const before = ledgerNow();
+  const todo = units.filter((u) => !approvalOf(before, u.digest));
+  if (!todo.length) return { ok: true, approved: [], lines: [`Already approved at the digests shown: ${units.map((u) => u.ref).join(', ')}.`] };
+  const blocked = todo.map((u) => [u, blockedApproval(act.set, before, u)] as const).filter(([, why]) => why);
+  if (blocked.length) return refused([...blocked.map(([u, why]) => `${u.ref} can't be approved yet: it ${why}.`), 'Nothing was approved.']);
+  // The click answers for exactly these units at exactly these digests; any other question goes unanswered.
+  const pinned = new Set(todo.map((u) => `${u.ref} ${shortDigest(u.digest)}`));
+  const gate: Gate = {
+    terminal: true,
+    ask: async (question) => {
+      const m = /^Approve (\S+) at (\S+)\? Type "([^"]+)"/.exec(question);
+      return m && pinned.has(`${m[1]} ${m[2]}`) ? m[3] : '';
+    },
+  };
+  const outcome = await approve({ set: act.set, gate, suiteDir: act.suiteDir, now: act.now, via: 'hud' }, todo.map((u) => u.ref));
+  const after = ledgerNow();
+  const approved = todo.filter((u) => approvalOf(after, u.digest)).map((u) => u.ref);
+  return { ...outcome, ok: outcome.ok && approved.length === todo.length, approved };
 }
 
-/** Activate the plan the page showed (its key), with `activate` typed, and `loosen` when it lets go of something. */
-export async function activateInHud(act: HudAct, key: string, answers: Record<string, string>): Promise<Outcome> {
-  const words = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v).trim()]));
-  return activate({ set: act.set, gate: typedGate(words), suiteDir: act.suiteDir, now: act.now, via: 'hud' }, { expect: key });
+/**
+ * Activate the plan the page showed (its key), in one click. When it lets go
+ * of requirements, only with `loosen` true: the owner's second, separate
+ * click naming them. Checked here and again by lifecycle.ts, whose gate this
+ * answers `loosen` only then.
+ */
+export async function activateInHud(act: HudAct, key: string, loosen: boolean): Promise<Outcome> {
+  const plan = previewActivation(act.set, act.now?.() ?? new Date());
+  if ('key' in plan && plan.key === key && plan.loosens.length && loosen !== true) {
+    const n = plan.loosens.length;
+    return { ok: false, lines: [`This lets go of ${n} requirement${n === 1 ? '' : 's'} (${plan.loosens.join(', ')}): confirm that on its own before activating. Nothing was activated.`] };
+  }
+  const gate: Gate = {
+    terminal: true,
+    ask: async (question) => {
+      const word = /Type "([^"]+)" to confirm/.exec(question)?.[1];
+      return word === 'activate' || (word === 'loosen' && loosen === true) ? word : '';
+    },
+  };
+  return activate({ set: act.set, gate, suiteDir: act.suiteDir, now: act.now, via: 'hud' }, { expect: key });
 }

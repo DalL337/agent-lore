@@ -11,6 +11,7 @@ import { after, test } from 'node:test';
 import { createBoardStore } from '../server/board.ts';
 import { applyProposal, chooseInHud, chooseProfessional, describeProposal, latestProposal, parseProposal, recordProposal, unchosen } from '../server/profiles/proposals.ts';
 import { loadRepoUnits } from '../server/profiles/units.ts';
+import { hiresWithoutCards } from '../shared/proposal.ts';
 import { cleanup, emptyRepo } from './helpers.ts';
 import { CATALOG, SUITE } from './profile-fixtures.ts';
 
@@ -223,4 +224,26 @@ test('a catalog professional hired after the profile card exists gets a card to 
   chooseInHud(data, 'qa', 'hire');
   const out = await applyProposal(data, board, 'claude-a');
   assert.deepEqual(out.lines.slice(0, 2), ['Added 1 card to the board:', "  + Add the QA professional to this repository's profile"]);
+});
+
+test("the Staff panel's hires without cards are exactly the ones applying again adds cards for", async () => {
+  const { root, data } = await repo();
+  const board = createBoardStore(path.join(data, 'board.json'));
+  recordProposal(data, root, proposal(), 'claude-a', T0);
+  const missing = () => hiresWithoutCards(latestProposal(data)!.proposal).map((x) => x.id);
+  chooseInHud(data, 'language-tooling', 'hire');
+  chooseInHud(data, 'qa', 'rules');
+  chooseInHud(data, 'ux', 'later');
+  assert.deepEqual(missing(), ['language-tooling'], 'before any apply, every hire');
+  await applyProposal(data, board, 'claude-a', later(10));
+  assert.deepEqual(missing(), []);
+
+  // The owner changes their mind after the apply: a catalog professional and a base to specialize.
+  chooseInHud(data, 'qa', 'hire', later(20));
+  chooseInHud(data, 'ux', 'hire', later(21));
+  assert.deepEqual(missing(), ['qa', 'ux']);
+  const again = await applyProposal(data, board, 'claude-a', later(30));
+  assert.deepEqual(again.lines.slice(0, 3), ['Added 2 cards to the board:', "  + Add the QA professional to this repository's profile", '  + Specialize the UX designer professional']);
+  assert.deepEqual(missing(), []);
+  assert.deepEqual((await applyProposal(data, board, 'claude-a')).lines, ['The cards for these hires are on the board already.']);
 });

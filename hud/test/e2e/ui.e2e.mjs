@@ -8,7 +8,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -62,8 +62,14 @@ const aged = new Date(Date.now() - 30 * 86_400_000);
 await utimes(path.join(demo, '.research/2026-09-20-cache-eviction.md'), aged, aged);
 const boardFile = path.join(demo, '.lore', 'board.json');
 const disk = async () => JSON.parse(await readFile(boardFile, 'utf8'));
+// A per-project install, as `lore init` leaves one: only its launcher runs, so every command the page shows goes through it.
+await writeFile(path.join(demo, '.lore', 'lore.mjs'), '// the launcher lore init writes\n');
+const CLI = 'node .lore/lore.mjs';
 const profile = await mkdtemp(path.join(tmpdir(), 'lore-e2e-profile-'));
 const hud = await startHud({ repo: demo, port: 0, version: 'e2e' });
+/** The owner HUD the last part starts, and its repository. */
+let ownerHud = null;
+const ownerDemo = await mkdtemp(path.join(tmpdir(), 'lore-e2e-owner-'));
 
 const chrome = spawn(
   browser,
@@ -293,13 +299,185 @@ try {
   await js(`document.querySelector('.nav-link[data-panel=staff]').click()`);
   await until(`!!document.querySelector('.drawer.open .staff-sec')`, 'staff drawer');
   const staff = await js(`({ text: document.querySelector('.drawer-body').textContent, owner: [...document.querySelectorAll('.drawer .cmd')].map((c) => c.textContent), forms: document.querySelectorAll('.drawer .confirm').length })`);
-  check('Staff, from a background HUD: what is hired, and `lore hud --owner` to act', /Nothing is hired/.test(staff.text) && staff.owner.includes('lore hud --owner') && staff.forms === 0, JSON.stringify(staff.owner));
+  check('Staff, from a background HUD: what is hired, and the owner HUD to act, opened the way this install runs LORE', /Nothing is hired/.test(staff.text) && staff.owner.includes(`${CLI} hud --owner`) && !/(^|[\s`(])lore (hud|probe|profile|check|task)\b/.test(staff.text) && staff.forms === 0, JSON.stringify(staff.owner));
+
+  // Proposed staff, applied once by an agent: QA hired then; the Game UI designer and a docs writer still to choose.
+  const at = new Date().toISOString();
+  const probeFile = path.join(demo, '.lore', 'probe', 'e2e.json');
+  const intake = (b) => b.columns.find((c) => c.role === 'intake').id;
+  const profileCard = ((b) => b.cards.find((c) => c.column === intake(b)).id)(await disk());
+  await mkdir(path.dirname(probeFile), { recursive: true });
+  await writeFile(
+    probeFile,
+    JSON.stringify({
+      schema: 1,
+      at,
+      by: 'claude-e2e',
+      kind: { name: 'A demo service', evidence: ['lore/'] },
+      professionals: [
+        { id: 'qa', title: 'QA', from: 'catalog', ref: 'qa@1.0.0', why: 'It has tests.', evidence: ['lore/'] },
+        { id: 'game-ui', title: 'Game UI designer', from: 'write', why: 'Menus and the HUD.', evidence: ['lore/'] },
+        { id: 'docs', title: 'Docs writer', from: 'write', why: 'It has a README.', evidence: ['lore/'] },
+      ],
+      choices: { qa: { choice: 'hire', by: 'claude-e2e', at } },
+      applied: { at, by: 'claude-e2e', cards: { ':profile': profileCard }, hired: ['qa'] },
+    }),
+  );
+  await send('Page.reload');
+  await until(`!!document.querySelector('.card')`, 'reloaded for the proposal');
+  await js(`document.querySelector('.drawer.open .staff-sec') || document.querySelector('.nav-link[data-panel=staff]').click()`);
+  await until(`!!document.querySelector('.drawer.open .proposal-row[data-id=game-ui]')`, 'proposal rendered');
+  const toasts = `[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent)`;
+  const row = (id) => `document.querySelector('.proposal-row[data-id=${id}]')`;
+  const hiredList = `[...document.querySelectorAll('.hired-list li')].map((li) => li.textContent)`;
+  const first = await js(`(() => {
+    const qa = ${row('qa')};
+    return { order: [...document.querySelectorAll('.proposal-row')].map((r) => r.dataset.id + (r.classList.contains('is-folded') ? ':folded' : ':open')),
+      state: qa.querySelector('.choice-state')?.textContent, card: qa.querySelector('.hire-stage')?.textContent, by: qa.querySelector('.chosen-by')?.textContent,
+      summary: document.querySelector('.hire-summary')?.textContent,
+      change: !!qa.querySelector('.fold-change'), pills: qa.querySelectorAll('.choices .pill').length, hired: ${hiredList},
+      height: Math.round(${row('game-ui')}.querySelector('.choices .pill').getBoundingClientRect().height) };
+  })()`);
+  check(
+    'Proposed staff: the one still to choose is open at the top; the decided one is a line (Hired, where it stands, who) with Change; "Hired" names it; the summary says the next step',
+    first.order.join() === 'game-ui:open,docs:open,qa:folded' && first.state === '✓Hired' && first.card === "card on the board · waiting for an agent to draft this repository's profile" && /recorded by claude-e2e/.test(first.by ?? '') &&
+      first.change && first.pills === 0 && first.hired.join() === "✓QAcard on the board · waiting for an agent to draft this repository's profile" && first.height >= 44 &&
+      first.summary === "1 hired · 0 active · next: an agent drafts this repository's profile (ask your agent).",
+    JSON.stringify(first),
+  );
+  // Change opens it with its choice pressed and focused; pressing that choice again keeps it and folds it back.
+  await js(`${row('qa')}.querySelector('.fold-change').click()`);
+  await until(`!${row('qa')}.classList.contains('is-folded')`, 'QA reopened');
+  const reopened = await js(`(() => { const b = ${row('qa')}.querySelector('.pill[aria-pressed=true]'); return { text: b?.textContent, focused: document.activeElement === b, others: [...${row('qa')}.querySelectorAll('.pill[aria-pressed=false]')].map((x) => x.textContent) }; })()`);
+  check('Proposed staff: Change reopens the row, its choice pressed ("Hired") and focused', reopened.text === '✓Hired' && reopened.focused && reopened.others.join() === 'Keep to my rules,Not now', JSON.stringify(reopened));
+  await js(`${row('qa')}.querySelector('.pill[aria-pressed=true]').click()`);
+  await until(`${row('qa')}?.classList.contains('is-folded')`, 'QA folded back');
+  await until(`${toasts}.some((t) => t.startsWith('QA: still hired'))`, 'kept toast');
+  const kept = await js(`({ toast: ${toasts}.find((t) => t.startsWith('QA: still')), focus: document.activeElement?.classList.contains('fold-change') && document.activeElement.closest('.proposal-row')?.dataset.id })`);
+  check('Proposed staff: pressing the choice again keeps it, folds the row, and focuses its Change', kept.toast === 'QA: still hired (recorded by claude-e2e). Its card is on the board. 2 still to choose.' && kept.focus === 'qa', JSON.stringify(kept));
+  // Hire: the button says Hired at once; once recorded, the row folds, waiting for its card, and focus goes to the next one still to choose.
+  const flipped = await js(`(() => { const b = [...${row('game-ui')}.querySelectorAll('.pill')].find((x) => x.textContent === 'Hire'); b.focus(); b.click(); return { text: b.textContent, pressed: b.getAttribute('aria-pressed') }; })()`);
+  await until(`${row('game-ui')}?.classList.contains('is-folded')`, 'Game UI designer folded');
+  await until(`${toasts}.some((t) => t.startsWith('Game UI designer: hired.'))`, 'choice toast');
+  const focused = `({ row: document.activeElement?.closest('.proposal-row')?.dataset.id, text: document.activeElement?.textContent })`;
+  const chose = await js(`({ toast: ${toasts}.find((t) => t.startsWith('Game UI designer')), state: ${row('game-ui')}.querySelector('.choice-state')?.textContent, card: ${row('game-ui')}.querySelector('.hire-stage')?.textContent,
+    by: ${row('game-ui')}.querySelector('.chosen-by')?.textContent, hired: ${hiredList}, focus: ${focused} })`);
+  const recorded = JSON.parse(await readFile(probeFile, 'utf8')).choices['game-ui'];
+  check(
+    'Proposed staff: Hire turns into "Hired" on the spot, then the row folds (waiting for its card), "Hired" lists it, and focus moves to the next one to choose',
+    flipped.text === '✓Hired' && flipped.pressed === 'true' &&
+      chose.state === '✓Hired' && chose.card === 'waiting for its card' && /in the HUD/.test(chose.by ?? '') &&
+      chose.toast === 'Game UI designer: hired. An agent adds its card when you ask it to apply the choices. 1 still to choose.' &&
+      chose.hired.join() === "✓QAcard on the board · waiting for an agent to draft this repository's profile,✓Game UI designerwaiting for its card" && chose.focus.row === 'docs' && chose.focus.text === 'Hire' &&
+      recorded?.choice === 'hire' && recorded?.by === 'hud',
+    JSON.stringify({ flipped, ...chose, recorded }),
+  );
+  // Not now on the last one: "Set aside", folded, focus on its Change; the amber hint names the hire without a card.
+  const flipLast = await js(`(() => { const b = [...${row('docs')}.querySelectorAll('.pill')].find((x) => x.textContent === 'Not now'); b.focus(); b.click(); return b.textContent; })()`);
+  await until(`${row('docs')}?.classList.contains('is-folded')`, 'docs folded');
+  await until(`${toasts}.some((t) => t.startsWith('Docs writer: set aside.'))`, 'set-aside toast');
+  const last = await js(`({ toast: ${toasts}.find((t) => t.startsWith('Docs writer')), state: ${row('docs')}.querySelector('.choice-state')?.textContent, card: !!${row('docs')}.querySelector('.hire-stage, .card-state'),
+    hint: ${row('docs')}.closest('.staff-sec').querySelector('p.hint-amber')?.textContent, summary: document.querySelector('.hire-summary')?.textContent, open: document.querySelectorAll('.proposal-row:not(.is-folded)').length, focus: ${focused} })`);
+  check(
+    'Proposed staff: the last choice folds too ("Set aside"), focus goes to its Change, and the amber hint asks for an apply',
+    flipLast === '✓Set aside' && last.state === '✓Set aside' && !last.card && last.open === 0 &&
+      last.toast === 'Docs writer: set aside. Nothing is hired for it, and a later probe can offer it again.' &&
+      last.hint === `1 hire isn't on the board yet: Game UI designer. Ask your agent to apply it: it runs ${CLI} probe apply, which adds only the missing card.` &&
+      last.summary === `2 hired · 0 active · next: ask your agent to apply the choices (1 hire without a card): it runs ${CLI} probe apply.` &&
+      last.focus.row === 'docs' && last.focus.text === 'Change',
+    JSON.stringify({ flipLast, ...last }),
+  );
+  // A choice the server refuses: the button's new words go back, with an error toast; nothing folds as the refused choice.
+  await js(`window.realFetch = window.fetch; window.fetch = (u, o) => String(u).includes('/probe/choose') ? Promise.resolve(new Response(JSON.stringify({ error: 'refused in the test' }), { status: 409, headers: { 'Content-Type': 'application/json' } })) : window.realFetch(u, o)`);
+  await js(`${row('game-ui')}.querySelector('.fold-change').click()`);
+  await until(`!${row('game-ui')}.classList.contains('is-folded')`, 'Game UI designer reopened');
+  const flip2 = await js(`(() => { const b = [...${row('game-ui')}.querySelectorAll('.pill')].find((x) => x.textContent === 'Not now'); b.click(); return b.textContent; })()`);
+  await until(`${toasts}.includes('refused in the test')`, 'refusal toast');
+  const refused = await js(`({ open: !${row('game-ui')}.classList.contains('is-folded'), pressed: ${row('game-ui')}.querySelector('.pill[aria-pressed=true]')?.textContent, setAside: ${row('game-ui')}.textContent.includes('Set aside'), error: !!document.querySelector('#toasts .toast-error') })`);
+  await js(`window.fetch = window.realFetch`);
+  const still = JSON.parse(await readFile(probeFile, 'utf8')).choices['game-ui'];
+  check(
+    'Proposed staff: a refused choice goes back to what the server holds, with an error toast',
+    flip2 === '✓Set aside' && refused.open && refused.pressed === '✓Hired' && !refused.setAside && refused.error && still?.choice === 'hire',
+    JSON.stringify({ flip2, ...refused, still }),
+  );
 
   // A pairing link is taken out of the address at once, and a refused one says why.
   await send('Page.navigate', { url: `${hud.url}/?pair=not-a-pass` });
   await until(`!!document.querySelector('.drawer.open .banner-error')`, 'pairing refused');
   const pairing = await js(`({ url: location.search, says: document.querySelector('.drawer .banner-error').textContent })`);
-  check('A pairing link leaves the address; a background HUD refuses it', !pairing.url.includes('pair=') && /lore hud --owner/.test(pairing.says), JSON.stringify(pairing));
+  check('A pairing link leaves the address; a background HUD refuses it, naming the owner HUD the way this install runs LORE', !pairing.url.includes('pair=') && pairing.says.includes(`${CLI} hud --owner`), JSON.stringify(pairing));
+
+  // The owner HUD: Hire, then Approve, then Activate, each one click on the hire's row; nothing to type.
+  // project.json hires LORE's game profile; the proposal offers two of its professionals, neither chosen yet.
+  await cp(path.join(root, 'hud/fixtures/demo'), ownerDemo, { recursive: true });
+  await mkdir(path.join(ownerDemo, 'lore', 'profiles'), { recursive: true });
+  await writeFile(path.join(ownerDemo, 'lore', 'profiles', 'project.json'), `${JSON.stringify({ schema: 1, profiles: ['game@1.0.0'] }, null, 2)}\n`);
+  await mkdir(path.join(ownerDemo, '.lore', 'probe'), { recursive: true });
+  await writeFile(
+    path.join(ownerDemo, '.lore', 'probe', 'owner.json'),
+    JSON.stringify({
+      schema: 1,
+      at: new Date().toISOString(),
+      by: 'claude-e2e',
+      kind: { name: 'A game', evidence: ['lore/'] },
+      professionals: [
+        { id: 'level', title: 'Level designer', from: 'catalog', ref: 'designer/level@1.0.0', why: 'Levels are the content.', evidence: ['lore/'] },
+        { id: 'playtest', title: 'Playtest QA', from: 'catalog', ref: 'qa/playtest@1.0.0', why: 'It ships builds to players.', evidence: ['lore/'] },
+      ],
+      choices: {},
+    }),
+  );
+  const { createOwnerDesk } = await import(pathToFileURL(built).href);
+  const desk = createOwnerDesk();
+  ownerHud = await startHud({ repo: ownerDemo, port: 0, version: 'e2e', owner: desk });
+  await send('Page.navigate', { url: `${ownerHud.url}/?panel=staff&pair=${desk.mint()}` });
+  await until(`!!document.querySelector('.drawer.open .proposal-row[data-id=playtest] .choices')`, 'owner HUD proposal');
+  await until(`!document.querySelector('.drawer .banner-error') && [...document.querySelectorAll('.drawer .pill')].some((b) => b.textContent.startsWith('Approve all'))`, 'paired');
+  const actsOf = (id) => `(() => { const r = document.querySelector('.proposal-row[data-id=${id}]'); return r && { folded: r.classList.contains('is-folded'), stage: r.querySelector('.hire-stage')?.textContent, buttons: [...r.querySelectorAll('.row-acts button')].map((b) => (b.disabled ? '(' : '') + b.textContent + (b.disabled ? ')' : '')), why: [...r.querySelectorAll('.row-acts .act-why')].map((w) => w.textContent) }; })()`;
+  const typedFields = `document.querySelectorAll('.drawer input[placeholder^="type "], .drawer .confirm input').length`;
+  const clickRow = (id, act) => js(`document.querySelector('.proposal-row[data-id=${id}] [data-act=${act}]').click()`);
+  const hireIt = async (id) => {
+    await js(`[...document.querySelector('.proposal-row[data-id=${id}]').querySelectorAll('.choices .pill')].find((b) => b.textContent === 'Hire').click()`);
+    await until(`document.querySelector('.proposal-row[data-id=${id}]')?.classList.contains('is-folded') && !!document.querySelector('.proposal-row[data-id=${id}] .row-acts')`, `${id} hired`);
+  };
+  await hireIt('level');
+  const hiredLevel = await js(actsOf('level'));
+  check(
+    'Owner HUD: once hired, the row offers Approve for every unit it needs (the profile, itself, its base); Activate is greyed with its reason',
+    hiredLevel.folded && hiredLevel.stage === 'ready for your approval' && hiredLevel.buttons.join() === 'Approve 3 units,(Activate)' && hiredLevel.why.join() === 'approve first' && (await js(typedFields)) === 0,
+    JSON.stringify(hiredLevel),
+  );
+  await clickRow('level', 'approve');
+  await until(`(${actsOf('level')})?.buttons[0] === '(✓Approved)'`, 'level approved');
+  const approvedLevel = await js(actsOf('level'));
+  const ledgerFile = path.join(ownerDemo, 'lore', 'profiles', 'ledger.jsonl');
+  const approvals = () => readFile(ledgerFile, 'utf8').then((t) => t.trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.event === 'approve').map((e) => `${e.ref}:${e.via}`));
+  check(
+    'Owner HUD: one click approves the three, as the owner, in the HUD; Activate waits for the units another hire needs, and says which',
+    (await approvals()).sort().join() === 'designer/level@1.0.0:hud,designer@1.0.0:hud,game@1.0.0:hud' &&
+      approvedLevel.why.join() === '2 more units wait for your approval (qa/playtest@1.0.0, qa@1.0.0)',
+    JSON.stringify({ approvedLevel, approvals: await approvals() }),
+  );
+  await hireIt('playtest');
+  const hiredPlaytest = await js(actsOf('playtest'));
+  await clickRow('playtest', 'approve');
+  await until(`(${actsOf('playtest')})?.buttons.join() === '(✓Approved),Activate'`, 'playtest approved, activate ready');
+  const ready = { level: await js(actsOf('level')), playtest: await js(actsOf('playtest')) };
+  check(
+    'Owner HUD: the second hire approves only what is left (2 units); then Activate is pressable on both rows',
+    hiredPlaytest.buttons.join() === 'Approve 2 units,(Activate)' && ready.level.buttons.join() === '(✓Approved),Activate' && ready.playtest.why.length === 0,
+    JSON.stringify({ hiredPlaytest, ready }),
+  );
+  await clickRow('playtest', 'activate');
+  await until(`(${actsOf('playtest')})?.stage === 'active' && (${actsOf('level')})?.stage === 'active'`, 'activated');
+  const activated = { level: await js(actsOf('level')), playtest: await js(actsOf('playtest')), toast: await js(`[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent).find((t) => t.startsWith('Activated'))`) };
+  const lock = JSON.parse(await readFile(path.join(ownerDemo, 'lore', 'profiles', 'lock.json'), 'utf8'));
+  check(
+    'Owner HUD: Activate, one click, writes the lock; both rows say active and offer nothing more; no field asked for typing',
+    activated.level.buttons.length === 0 && activated.playtest.buttons.length === 0 && activated.toast === 'Activated: Playtest QA is at work.' && lock.hired.join() === 'game@1.0.0' && (await js(typedFields)) === 0,
+    JSON.stringify({ activated, hired: lock.hired }),
+  );
 } catch (err) {
   check('run', false, err.message);
 } finally {
@@ -307,8 +485,9 @@ try {
   ws.close();
   chrome.kill();
   await hud.close();
+  await ownerHud?.close();
   await wait(300);
-  await Promise.all([demo, profile].map((d) => rm(d, { recursive: true, force: true }).catch(() => {})));
+  await Promise.all([demo, ownerDemo, profile].map((d) => rm(d, { recursive: true, force: true }).catch(() => {})));
   clearTimeout(deadline);
 }
 process.exit(results.every(Boolean) && errors.length === 0 ? 0 : 1);

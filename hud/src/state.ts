@@ -1,6 +1,10 @@
 import { roleOf } from '../shared/boardOps.ts';
+import { withCli } from '../shared/cli.ts';
 import { inboxItems, ownPrs, type InboxItem } from '../shared/inbox.ts';
 import type { Board, Card, GhItem, HudMeta, JournalSummary, RepoState, StaffView } from '../shared/types.ts';
+
+/** A text as the page shows it: each LORE command in it, run the way this repository runs LORE (HudMeta.cli). */
+export const say = (text: string): string => withCli(text, state.meta?.cli);
 
 export type JournalFilter = 'attention' | 'open' | 'stale' | 'concluded' | 'closed' | 'all';
 

@@ -72,6 +72,18 @@ export const rel = (config: HudConfig, full: string) => slashes(path.relative(co
 export const display = (config: HudConfig, full: string) =>
   inside(config.mainRoot, full) ? rel(config, full) : slashes(path.resolve(full));
 
+/**
+ * How the owner runs LORE in this repository, for the commands the HUD shows.
+ * Installed here (`lore init`), its launcher always runs, with or without a
+ * global `lore`: `node .lore/lore.mjs` in the main checkout, or that launcher by
+ * absolute path from a linked worktree, which has no .lore/ of its own. The
+ * forms are the session brief's. Without a launcher, `lore`: a global install.
+ */
+export function cliIn(config: Pick<HudConfig, 'repoRoot' | 'mainRoot'>): string {
+  if (!existsSync(path.join(config.mainRoot, '.lore', 'lore.mjs'))) return 'lore';
+  return path.resolve(config.repoRoot) === path.resolve(config.mainRoot) ? 'node .lore/lore.mjs' : `node "${slashes(path.resolve(config.mainRoot))}/.lore/lore.mjs"`;
+}
+
 /** Read-only git: never takes the index lock or refreshes it. Null when git fails. */
 export function git(cwd: string, args: string[]): string | null {
   try {

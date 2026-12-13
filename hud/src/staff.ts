@@ -9,15 +9,18 @@
 // gives the commands the owner runs at a terminal. Agents can read all of
 // it; none of it acts for them.
 
-import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
+import { CARD_STATE, CHOICE_LABEL, CHOSEN_LABEL, choiceToast, hiredNote, hireStage, hiringSummary, proposalHint, rowActs, rowOrder, rowSummary, settled, unchosen, whoChose } from '../shared/proposal.ts';
+import type { HiredNote, HireStage, StageContext } from '../shared/proposal.ts';
+import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, ProposedProfessional, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
 import { toast } from './actions.ts';
 import { api, ownerSession, setOwnerSession } from './api.ts';
 import { h, localStamp, mount, type Child } from './dom.ts';
 import { openUnit } from './drawer.ts';
 import { renderMarkdown } from './markdown.ts';
-import { rerender, state } from './state.ts';
+import { rerender, say, state } from './state.ts';
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+/** An error from the server, its commands run the way this repository runs LORE. */
+const message = (err: unknown) => say(err instanceof Error ? err.message : String(err));
 
 export const STATE_LED: Record<UnitState, Led> = {
   active: 'green',
@@ -114,21 +117,20 @@ export function staffAttention(): number {
   );
 }
 
-const unchosen = (p: Proposal) => p.professionals.filter((x) => !p.choices[x.id]).length;
-
 // ── Small parts ─────────────────────────────────────────────────────
 
 /** A command to run, with a click to copy it. */
 function command(text: string): HTMLElement {
+  const shown = say(text);
   return h(
     'button',
     {
       type: 'button',
       class: 'cmd',
       title: 'Copy',
-      onclick: () => void navigator.clipboard?.writeText(text).then(() => toast('Copied')),
+      onclick: () => void navigator.clipboard?.writeText(shown).then(() => toast('Copied')),
     },
-    h('code', null, text),
+    h('code', null, shown),
   );
 }
 
@@ -166,7 +168,7 @@ function ownerNote(): HTMLElement {
   return h(
     'div',
     { class: 'owner-note' },
-    state.pairError ? h('div', { class: 'banner banner-error' }, state.pairError) : null,
+    state.pairError ? h('div', { class: 'banner banner-error' }, say(state.pairError)) : null,
     desk
       ? h('p', { class: 'hint hint-amber' }, 'This is the owner HUD, but this tab is not the one it paired. Press Enter in its terminal for a tab that can act for you.')
       : h(
@@ -204,12 +206,13 @@ function requirementChanges(lines: DiffLine[]): HTMLElement {
 // ── The panel ───────────────────────────────────────────────────────
 
 let rendered = '';
-/** What the owner has typed into the activation form, kept across renders. */
-const typed = new Map<string, string>();
 
-/** Render the panel; unchanged data leaves it as it is, so typing isn't lost to an unrelated update. */
+/** Render the panel; unchanged data leaves it as it is, so a row mid-act isn't swapped out by an unrelated update. */
 export function renderStaff(el: HTMLElement) {
-  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError]);
+  // A choice playing out (its button's new words, then the fold) holds the panel still; it renders when that's done.
+  if (holding) return;
+  const cards = Object.values(state.staff?.proposal?.applied?.cards ?? {}).map((id) => state.board?.cards.find((c) => c.id === id)?.column ?? '');
+  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError, [...reopened], state.meta?.cli, cards, confirming]);
   if (signature === rendered && el.childElementCount) return;
   rendered = signature;
   const v = state.staff;
@@ -222,11 +225,12 @@ export function renderStaff(el: HTMLElement) {
       ? [
           requests(v),
           problems(v),
-          // A proposal still waiting for choices comes before the rest; a settled one stays below, for reference.
-          v.proposal && unchosen(v.proposal) ? proposal(v.proposal) : null,
+          // A proposal still waiting for choices, or for hires' cards, comes before the rest; a settled one stays below, for reference.
+          v.proposal && !settled(v.proposal) ? proposal(v.proposal, v) : null,
+          hiredSection(v),
           ...(v.activation.state === 'ready' ? [activation(v), units(v)] : [units(v), activation(v)]),
           roles(v),
-          v.proposal && !unchosen(v.proposal) ? proposal(v.proposal) : null,
+          v.proposal && settled(v.proposal) ? proposal(v.proposal, v) : null,
           ledger(v),
         ]
       : state.staffError
@@ -241,13 +245,43 @@ function problems(v: StaffView): Child {
       ? h(
           'div',
           { class: 'banner banner-error' },
-          h('strong', null, `${v.problems.length} problem${v.problems.length === 1 ? '' : 's'} \`lore check\` fails on`),
-          h('ul', null, v.problems.map((p) => h('li', null, p))),
+          h('strong', null, say(`${v.problems.length} problem${v.problems.length === 1 ? '' : 's'} \`lore check\` fails on`)),
+          h('ul', null, v.problems.map((p) => h('li', null, say(p)))),
           "Don't rely on the roles they touch until they're settled.",
         )
       : null,
-    v.warnings.length ? h('div', { class: 'hint hint-amber' }, h('ul', null, v.warnings.map((w) => h('li', null, w)))) : null,
+    v.warnings.length ? h('div', { class: 'hint hint-amber' }, h('ul', null, v.warnings.map((w) => h('li', null, say(w))))) : null,
   ];
+}
+
+/** The owner's hires by name, each with where it stands. */
+function hireList(v: StaffView, list: HiredNote['hires']): HTMLElement | null {
+  if (!list.length) return null;
+  return h(
+    'ul',
+    { class: 'plain hired-list' },
+    list.map((x) =>
+      h(
+        'li',
+        null,
+        h('span', { class: 'choice-state', 'data-choice': 'hire' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), x.title),
+        stageTag(v.proposal ? hireStage(v.proposal, x.id, stageContext(v)) : null, x.onBoard),
+      ),
+    ),
+  );
+}
+
+/**
+ * Once project.json hires a profile, Activation has its own section; the
+ * owner's hires from the proposal keep theirs, above it, each with where it
+ * stands and the one next step. (Before then, the Hired section is this.)
+ */
+function hiredSection(v: StaffView): HTMLElement | null {
+  if (v.activation.state === 'none' || !v.proposal) return null;
+  const list = hiredNote(v.project, v.proposal).hires;
+  if (!list.length) return null;
+  const n = list.length;
+  return section('Hired', h('p', { class: 'muted' }, `You hired ${n === 1 ? 'one professional' : `${n} professionals`} from the proposed staff:`), hireList(v, list), hiringLine(v.proposal, v));
 }
 
 /** The activation section, with an id a request's Open button scrolls to. */
@@ -264,10 +298,15 @@ function activationSection(v: StaffView): HTMLElement {
     const probe = (or: boolean): Child =>
       v.proposal
         ? `${or ? 'Or choose' : 'Choose'} from the proposed staff in this panel.`
-        : [`${or ? 'Or ask' : 'Ask'} an agent to probe this repository and propose the professionals its work could use: it runs `, h('span', { class: 'mono' }, 'lore probe'), '.'];
+        : [`${or ? 'Or ask' : 'Ask'} an agent to probe this repository and propose the professionals its work could use: it runs `, h('span', { class: 'mono' }, say('lore probe')), '.'];
+    // The owner's hires in a proposal, by name with their cards: recorded choices, and what puts them to work.
+    const note = hiredNote(v.project, v.proposal);
     return section(
       'Hired',
-      h('p', { class: 'muted' }, `Nothing is hired: ${v.project.where} ${v.project.exists ? 'hires no profile' : "doesn't exist yet"}, so this project's agents work under core rules alone.`),
+      h('p', { class: 'muted' }, note.lead),
+      hireList(v, note.hires),
+      v.proposal ? hiringLine(v.proposal, v) : null,
+      note.tail ? h('p', { class: 'muted small' }, note.tail) : null,
       // Only what this repository's files point to is offered by name; nothing else is guessed.
       a.matches.length
         ? [
@@ -297,7 +336,7 @@ function activationSection(v: StaffView): HTMLElement {
       const n = w.unapproved.length;
       return section('Activation', h('p', { class: 'muted' }, `Activating waits for your approval of ${n === 1 ? 'one unit' : `${n} units`}, under Units (${w.unapproved.join(', ')}).`));
     }
-    return section('Activation', h('p', { class: 'muted small' }, 'Not yet:'), h('pre', { class: 'lines' }, a.lines.join('\n')));
+    return section('Activation', h('p', { class: 'muted small' }, 'Not yet:'), h('pre', { class: 'lines' }, say(a.lines.join('\n'))));
   }
   return activationForm(a.plan);
 }
@@ -305,44 +344,6 @@ function activationSection(v: StaffView): HTMLElement {
 function activationForm(plan: StaffActivation): HTMLElement {
   const paired = state.owner.paired;
   const result = h('div', { class: 'act-result' });
-  const inputs = plan.confirm.map((c) => {
-    const id = `${plan.key}:${c.word}`;
-    const input = h('input', {
-      class: 'mono',
-      value: typed.get(id) ?? '',
-      placeholder: `type ${c.word}`,
-      autocomplete: 'off',
-      spellcheck: 'false',
-      disabled: !paired,
-      'aria-label': `${c.question} Type ${c.word} to confirm.`,
-      oninput: () => {
-        typed.set(id, input.value);
-        sync();
-      },
-    });
-    return { c, input };
-  });
-  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Activate');
-  const sync = () => {
-    button.disabled = !paired || !inputs.every(({ c, input }) => input.value.trim() === c.word);
-  };
-  sync();
-  const submit = async () => {
-    button.toggleAttribute('data-busy', true);
-    try {
-      const out = await api.activate(plan.key, Object.fromEntries(inputs.map(({ c, input }) => [c.word, input.value])));
-      if (out.ok) {
-        for (const { c } of inputs) typed.delete(`${plan.key}:${c.word}`);
-        toast('Activated');
-      }
-      mount(result, h('pre', { class: `lines${out.ok ? '' : ' lines-error'}` }, out.lines.join('\n')));
-      await loadStaff();
-    } catch (err) {
-      mount(result, h('div', { class: 'banner banner-error' }, message(err)));
-      await loadOwner();
-    }
-    button.removeAttribute('data-busy');
-  };
   const n = plan.roles.length;
   return section(
     'Ready to activate',
@@ -359,21 +360,63 @@ function activationForm(plan: StaffActivation): HTMLElement {
     h('h4', null, 'Roles'),
     h('ul', { class: 'plain' }, plan.roles.map((r) => h('li', null, h('span', { class: 'mono' }, r.key), ` · ${r.professional}`))),
     h(
-      'form',
-      {
-        class: 'confirm',
-        onsubmit: (e: Event) => {
-          e.preventDefault();
-          if (!button.disabled) void submit();
-        },
-      },
-      inputs.map(({ c, input }) =>
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, c.question, ' ', h('span', { class: 'muted' }, `Type "${c.word}" to confirm.`)), input),
-      ),
-      h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command('lore profile activate')),
+      'div',
+      { class: 'editor-actions' },
+      activateButtons(plan.key, plan.loosens, { paired, result, label: 'Activate', done: () => 'Activated' }),
+      paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'),
+      paired ? null : command('lore profile activate'),
     ),
     result,
   );
+}
+
+/** The activation whose loosening the owner is being asked to confirm, by its plan key: the second click shows instead of Activate. */
+let confirming: string | null = null;
+
+/** "this lets go of N requirements: a, b", for the confirming click. */
+const lettingGo = (loosens: string[]) => `this removes or weakens ${loosens.length} requirement${loosens.length === 1 ? '' : 's'}: ${loosens.join(', ')}`;
+
+/**
+ * Activate in one click (the plan the page showed, by its key). When the plan
+ * lets go of requirements, the first click asks for a second, separate one
+ * that names them, and only that one sends `loosen`. Shared by the
+ * Activation section and each hire's row.
+ */
+function activateButtons(key: string, loosens: string[], o: { paired: boolean; result?: HTMLElement; label: string; done: () => string; after?: () => void }): HTMLElement[] {
+  const run = async (button: HTMLButtonElement, loosen: boolean) => {
+    button.toggleAttribute('data-busy', true);
+    button.disabled = true;
+    try {
+      const out = await api.activate(key, loosen);
+      confirming = null;
+      if (out.ok) toast(o.done());
+      else toast(say(out.lines.join(' ')), 'error');
+      if (o.result) mount(o.result, h('pre', { class: `lines${out.ok ? '' : ' lines-error'}` }, say(out.lines.join('\n'))));
+      await loadStaff();
+      renderNow();
+      o.after?.();
+    } catch (err) {
+      confirming = null;
+      toast(message(err), 'error');
+      if (o.result) mount(o.result, h('div', { class: 'banner banner-error' }, message(err)));
+      await loadOwner();
+      renderNow();
+    }
+  };
+  if (confirming === key && loosens.length) {
+    const confirm = h('button', { type: 'button', class: 'pill pill-primary pill-act pill-loosen', disabled: !o.paired, onclick: () => void run(confirm, true) }, `Confirm: ${lettingGo(loosens)}`);
+    const cancel = h('button', { type: 'button', class: 'pill pill-quiet pill-act', onclick: () => ((confirming = null), renderNow()) }, 'Cancel');
+    return [confirm, cancel];
+  }
+  const button = h('button', { type: 'button', class: 'pill pill-primary pill-act', disabled: !o.paired }, o.label);
+  button.onclick = () => {
+    if (loosens.length) {
+      confirming = key;
+      renderNow();
+      document.querySelector<HTMLButtonElement>('.pill-loosen')?.focus();
+    } else void run(button, false);
+  };
+  return [button];
 }
 
 // ── Requests (agents asking for an owner act) ───────────────────────
@@ -413,7 +456,7 @@ function requestRow(r: OwnerRequest, paired: boolean): HTMLElement {
     try {
       const out = await api.decline(r.id, note.value.trim());
       if (out.ok) toast(stale ? 'Dismissed' : 'Declined');
-      else mount(result, h('pre', { class: 'lines lines-error' }, out.lines.join('\n')));
+      else mount(result, h('pre', { class: 'lines lines-error' }, say(out.lines.join('\n'))));
       await loadStaff();
     } catch (err) {
       mount(result, h('div', { class: 'banner banner-error' }, message(err)));
@@ -436,7 +479,7 @@ function requestRow(r: OwnerRequest, paired: boolean): HTMLElement {
     ),
     h('div', { class: 'muted small' }, `asked by ${r.by} · ${localStamp(r.at)}${r.kind === 'approve' ? ` · ${r.digest!.slice(7, 19)}` : ''}`),
     r.note ? h('div', { class: 'unit-why small' }, `“${r.note}”`) : null,
-    stale ? h('p', { class: 'hint hint-amber small' }, `Stale: ${r.closed?.note ?? 'it no longer matches'}. It can't be answered; dismiss it, and the agent asks again if it's still wanted.`) : null,
+    stale ? h('p', { class: 'hint hint-amber small' }, say(`Stale: ${r.closed?.note ?? 'it no longer matches'}. It can't be answered; dismiss it, and the agent asks again if it's still wanted.`)) : null,
     h(
       'form',
       {
@@ -456,7 +499,6 @@ function requestRow(r: OwnerRequest, paired: boolean): HTMLElement {
 
 // ── Proposed staff (the probe) ──────────────────────────────────────
 
-const CHOICE_LABEL: Record<ProposalChoice, string> = { hire: 'Hire', rules: 'Keep to my rules', later: 'Not now' };
 const CHOICE_HINT: Record<ProposalChoice, string> = {
   hire: 'Hire it: its research and its draft start when you ask, and nothing applies until you approve and activate',
   rules: "Keep to the repository's own rules for this discipline: no professional for it",
@@ -465,71 +507,281 @@ const CHOICE_HINT: Record<ProposalChoice, string> = {
 const FROM_LABEL = (x: Proposal['professionals'][number]) =>
   x.from === 'catalog' ? `in LORE's catalog: ${x.ref}` : x.from === 'base' ? `specializes ${x.ref}` : 'to write for this repository';
 
+/** Decided professionals the owner reopened with Change, to choose again; a choice folds them back. Kept per proposal. */
+const reopened = new Set<string>();
+let reopenedFor = '';
+/** True while a choice plays out: live updates wait, so the row isn't swapped out from under its own animation. */
+let holding = false;
+
+/** How long a pressed button shows its new words before its row folds, and how long the fold and the reopening take. */
+const BEAT_MS = 450;
+const FOLD_MS = 280;
+const OPEN_MS = 320;
+/** About the height of a folded hire, which carries Approve and Activate under its line. */
+const FOLDED_HIRE = 112;
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const rowEl = (id: string) => document.querySelector<HTMLElement>(`.proposal-row[data-id="${CSS.escape(id)}"]`);
+
+/** Render the panel now, past the unchanged-data check (local state such as a reopened row changed). */
+function renderNow() {
+  rendered = '';
+  rerender();
+}
+
+/** The pressed button takes its new words at once, before anything is sent: the control itself acknowledges the press. */
+function pressed(row: HTMLElement, button: HTMLButtonElement, choice: ProposalChoice) {
+  for (const b of row.querySelectorAll<HTMLButtonElement>('.choices .pill')) {
+    const c = b.dataset.choice as ProposalChoice;
+    const on = b === button;
+    b.classList.toggle('pill-chosen', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.replaceChildren(...(on ? [h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), CHOSEN_LABEL[choice]] : [CHOICE_LABEL[c]]));
+  }
+  row.setAttribute('aria-busy', 'true');
+}
+
+/** Fold a row toward one line; skipped when the owner asked for less motion. */
+async function fold(row: HTMLElement, to = 62) {
+  if (still()) return;
+  const from = row.getBoundingClientRect().height;
+  row.style.overflow = 'hidden';
+  await row
+    .animate([{ height: `${from}px`, opacity: 1 }, { height: `${to}px`, opacity: 0.5 }], { duration: FOLD_MS, easing: 'ease-in-out' })
+    .finished.catch(() => {});
+}
+
+/** Ease a row that just rendered from its old height to its new one. */
+function settle(row: HTMLElement | null, from: number, ms: number) {
+  if (!row || still()) return;
+  const to = row.getBoundingClientRect().height;
+  row.style.overflow = 'hidden';
+  const a = row.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: ms, easing: 'ease' });
+  void a.finished.catch(() => {}).then(() => row.style.removeProperty('overflow'));
+}
+
+/** After a choice: the next professional still to choose, else the Change button of the row just folded. */
+function focusAfter(id: string) {
+  const next = document.querySelector<HTMLElement>('.proposal-row:not(.is-folded) .choices .pill');
+  (next ?? rowEl(id)?.querySelector<HTMLElement>('.fold-change'))?.focus();
+}
+
+/**
+ * A choice: the button says it at once (Hired, Kept to your rules, Set
+ * aside), the request goes, and once the server records it the row folds to
+ * one line. A refusal puts back what the server holds, with an error toast.
+ */
+async function choose(id: string, choice: ProposalChoice, row: HTMLElement, button: HTMLButtonElement) {
+  const hadFocus = row.contains(document.activeElement);
+  holding = true;
+  pressed(row, button, choice);
+  let out: { lines: string[] } | null = null;
+  let failed: unknown = null;
+  await Promise.all([api.choose(id, choice).then((o) => void (out = o), (err) => void (failed = err)), pause(BEAT_MS)]);
+  if (failed !== null) {
+    holding = false;
+    renderNow();
+    toast(message(failed), 'error');
+    if (hadFocus) rowEl(id)?.querySelector<HTMLElement>('.choices .pill[aria-pressed="true"], .choices .pill, .fold-change')?.focus();
+    return;
+  }
+  await fold(row, choice === 'hire' ? FOLDED_HIRE : 62);
+  reopened.delete(id);
+  holding = false;
+  await loadStaff();
+  renderNow();
+  const folded = rowEl(id);
+  if (folded && !still()) folded.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  // The reloaded proposal says what happens next; if it didn't reload, the server's own line still confirms the choice.
+  const now = state.staff?.proposal;
+  toast(now?.choices[id]?.choice === choice ? choiceToast(now, id) : say((out as { lines: string[] } | null)?.lines[0] ?? 'Recorded.'));
+  if (hadFocus) focusAfter(id);
+}
+
+/** Pressing the choice already made, in a reopened row, keeps it: nothing is sent, and the row folds back. */
+async function keep(p: Proposal, id: string, row: HTMLElement) {
+  const hadFocus = row.contains(document.activeElement);
+  holding = true;
+  await fold(row, p.choices[id]?.choice === 'hire' ? FOLDED_HIRE : 62);
+  reopened.delete(id);
+  holding = false;
+  renderNow();
+  toast(choiceToast(p, id, true));
+  if (hadFocus) rowEl(id)?.querySelector<HTMLElement>('.fold-change')?.focus();
+}
+
+/** Change: a folded row opens again, with its choice pressed, to choose anew. */
+function reopen(id: string) {
+  const from = rowEl(id)?.getBoundingClientRect().height ?? 0;
+  reopened.add(id);
+  renderNow();
+  const row = rowEl(id);
+  settle(row, from, OPEN_MS);
+  row?.querySelector<HTMLElement>('.choices .pill[aria-pressed="true"]')?.focus();
+}
+
+const evidence = (paths: string[]) => paths.map((e, i) => [i ? ', ' : '', h('span', { class: 'mono' }, e)]);
+
+/** What a hire's stage is read from: its unit, its card's column, and what the Units section lists. */
+const stageContext = (v: StaffView): StageContext => ({ units: v.hireUnits, board: state.board, listed: v.units.map((u) => u.ref) });
+
+/** Where a hire stands, after its Hired: from its unit, else its card (shared/proposal.ts hireStage). */
+function stageTag(stage: HireStage | null, onBoard: boolean): HTMLElement {
+  return stage
+    ? h('span', { class: 'hire-stage small', 'data-tone': stage.tone, 'data-stage': stage.stage }, stage.label)
+    : h('span', { class: 'card-state small', 'data-card': onBoard ? 'board' : 'waiting' }, CARD_STATE[onBoard ? 'board' : 'waiting']);
+}
+
+/** The hires at a glance: how many, how many at work, and the one next step, never a dead end. */
+function hiringLine(p: Proposal, v: StaffView): HTMLElement | null {
+  const ready = v.units.filter((u) => u.state === 'ready').map((u) => u.ref);
+  const s = hiringSummary(p, { ...stageContext(v), activation: v.activation.state, ready });
+  if (!s) return null;
+  const mono = (c: string) => h('span', { class: 'mono' }, say(c));
+  // In the owner HUD's paired tab, the owner's step is on the rows, not a command away.
+  const here = state.owner.paired;
+  const mine = (text: string) => (here ? text.replace(/, in the owner HUD$/, text.startsWith('you approve') ? ': on a hire’s row, or under Units' : ': on a hire’s row, or under Activation') : text);
+  return h(
+    'p',
+    { class: 'hire-summary small', 'data-tone': s.tone },
+    h('strong', null, `${s.hired} hired · ${s.active} active`),
+    ` · next: ${s.tone === 'you' ? mine(s.next) : s.next}`,
+    s.command && !(here && s.tone === 'you') ? (s.tone === 'you' ? [' (open it with ', mono(s.command), ')'] : [': it runs ', mono(s.command)]) : null,
+    '.',
+    s.also ? [' Open to you now: ', mine(s.also.text), here ? '.' : [' (open it with ', mono(s.also.command), ').']] : null,
+  );
+}
+
+/** A decided professional on one line: its state, its card for a hire, who chose and when, and Change. */
+function foldedRow(p: Proposal, x: ProposedProfessional, v: StaffView): HTMLElement {
+  const s = rowSummary(p, x.id, localStamp)!;
+  return h(
+    'div',
+    { class: 'role-row proposal-row is-folded', 'data-id': x.id, 'data-choice': s.choice },
+    h(
+      'div',
+      { class: 'fold-line' },
+      h(
+        'div',
+        { class: 'fold-main' },
+        h('span', { class: 'unit-title' }, x.title),
+        h('span', { class: 'choice-state', 'data-choice': s.choice }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), s.label),
+        s.card ? stageTag(hireStage(p, x.id, stageContext(v)), s.card === 'board') : null,
+      ),
+      h('button', { type: 'button', class: 'pill pill-quiet fold-change', 'aria-expanded': 'false', 'aria-label': `Change your choice for ${x.title}`, onclick: () => (holding ? undefined : reopen(x.id)) }, 'Change'),
+      h('span', { class: 'chosen-by small' }, `${s.when} · ${s.who}`),
+    ),
+    s.choice === 'hire' ? hireActs(p, x, v) : null,
+  );
+}
+
+/**
+ * Approve, then Activate, on a hire's row: one click each in the owner HUD's
+ * paired tab, greyed with the reason beside it until it can be pressed
+ * (shared/proposal.ts rowActs). Approve covers every unit the hire needs.
+ */
+function hireActs(p: Proposal, x: ProposedProfessional, v: StaffView): HTMLElement | null {
+  const acts = rowActs(p, x.id, { ...stageContext(v), activation: v.activation, owner: state.owner });
+  if (!acts || acts.active) return null;
+  const why = (part: string, text?: string) => (text ? h('span', { class: 'act-why small', id: `why-${part}-${x.id}` }, text) : null);
+  const described = (part: string, text?: string) => (text ? { 'aria-describedby': `why-${part}-${x.id}` } : {});
+  const a = acts.approve;
+  const approveButton = h(
+    'button',
+    { type: 'button', class: `pill pill-act${a.enabled ? ' pill-primary' : ''}`, 'data-act': 'approve', disabled: !a.enabled, ...described('approve', a.reason) },
+    a.done ? [h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), 'Approved'] : a.units.length > 1 ? `Approve ${a.units.length} units` : 'Approve',
+  );
+  approveButton.onclick = async () => {
+    approveButton.toggleAttribute('data-busy', true);
+    approveButton.disabled = true;
+    try {
+      const out = await api.approve(a.units);
+      if (out.ok) toast(`${x.title}: approved ${(out.approved ?? []).join(', ') || 'already'}.${acts.activate.key || v.activation.state === 'ready' ? ' Activate is next.' : ''}`);
+      else toast(say(out.lines.join(' ')), 'error');
+      await loadStaff();
+      renderNow();
+      rowEl(x.id)?.querySelector<HTMLButtonElement>('[data-act=activate]:not([disabled])')?.focus();
+    } catch (err) {
+      toast(message(err), 'error');
+      await loadOwner();
+      renderNow();
+    }
+  };
+  const t = acts.activate;
+  const activate = t.key
+    ? activateButtons(t.key, t.loosens, { paired: t.enabled, label: 'Activate', done: () => `Activated: ${x.title} is at work.` })
+    : [h('button', { type: 'button', class: 'pill pill-act', 'data-act': 'activate', disabled: true, ...described('activate', t.reason) }, 'Activate')];
+  for (const b of activate) if (!b.dataset.act) b.dataset.act = b.classList.contains('pill-loosen') ? 'confirm' : b.textContent === 'Cancel' ? 'cancel' : 'activate';
+  return h(
+    'div',
+    { class: 'row-acts', role: 'group', 'aria-label': `Approve and activate ${x.title}` },
+    h('span', { class: 'row-act' }, approveButton, why('approve', a.reason)),
+    h('span', { class: 'row-act' }, ...activate, why('activate', t.key && t.enabled ? undefined : t.reason)),
+  );
+}
+
+/** A professional with its reasons and the three choices: still to choose, or reopened with Change. */
+function openRow(p: Proposal, x: ProposedProfessional): HTMLElement {
+  const made = p.choices[x.id];
+  const chosen = made?.choice;
+  const row: HTMLElement = h(
+    'div',
+    { class: 'role-row proposal-row', 'data-id': x.id, 'data-choice': chosen ?? null, 'data-reopened': made ? 'true' : null },
+    h('div', { class: 'unit-top' }, h('span', { class: 'unit-title' }, x.title), h('span', { class: 'muted small' }, FROM_LABEL(x))),
+    h('div', { class: 'unit-why small' }, x.why),
+    h('div', { class: 'muted small' }, 'Evidence: ', evidence(x.evidence)),
+    x.covered ? h('div', { class: 'small hint' }, `Your rules already cover: ${x.covered}`) : null,
+    x.paths?.length ? h('div', { class: 'muted small' }, 'Scope: ', evidence(x.paths)) : null,
+    h(
+      'div',
+      { class: 'choices', role: 'group', 'aria-label': `Your choice for ${x.title}` },
+      (Object.keys(CHOICE_LABEL) as ProposalChoice[]).map((c) => {
+        const button: HTMLButtonElement = h(
+          'button',
+          {
+            type: 'button',
+            class: `pill pill-choice${chosen === c ? ' pill-chosen' : ''}`,
+            'data-choice': c,
+            'aria-pressed': chosen === c ? 'true' : 'false',
+            title: chosen === c ? 'Keep this choice' : CHOICE_HINT[c],
+            // One choice plays out at a time; a click meanwhile would be lost to its re-render.
+            onclick: () => void (holding ? undefined : chosen === c ? keep(p, x.id, row) : choose(x.id, c, row, button)),
+          },
+          chosen === c ? [h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), CHOSEN_LABEL[c]] : CHOICE_LABEL[c],
+        );
+        return button;
+      }),
+      made ? h('span', { class: 'chosen-by small' }, `${localStamp(made.at)} · ${whoChose(made.by)}`) : null,
+    ),
+  );
+  return row;
+}
+
 /**
  * What an agent made of `lore probe`: the kind of repository and every
  * discipline its work touches, each with its evidence and what the
  * repository's own rules already cover. Choosing isn't an owner-gated act,
- * since nothing becomes active, so any tab can choose.
+ * since nothing becomes active, so any tab can choose. The professionals
+ * still to choose come first, expanded; each one decided folds to a line.
  */
-function proposal(p: Proposal): HTMLElement {
-  const left = unchosen(p);
-  const hired = p.professionals.filter((x) => p.choices[x.id]?.choice === 'hire');
-  const choose = async (id: string, choice: ProposalChoice, row: HTMLElement) => {
-    row.toggleAttribute('data-busy', true);
-    try {
-      await api.choose(id, choice);
-      await loadStaff();
-    } catch (err) {
-      toast(message(err));
-      row.removeAttribute('data-busy');
-    }
-  };
-  const evidence = (paths: string[]) => paths.map((e, i) => [i ? ', ' : '', h('span', { class: 'mono' }, e)]);
+function proposal(p: Proposal, v: StaffView): HTMLElement {
+  if (reopenedFor !== p.at) {
+    reopened.clear();
+    reopenedFor = p.at;
+  }
+  const hint = proposalHint(p, localStamp);
   return section(
     'Proposed staff',
     h('p', null, h('strong', null, p.kind.name), h('span', { class: 'muted small' }, ` · an agent's reading of the repository (${p.by}, ${localStamp(p.at)}): evidence, not fact`)),
     h('p', { class: 'muted small' }, 'Evidence: ', evidence(p.kind.evidence)),
+    h('div', { class: 'unit-list' }, rowOrder(p).map((x) => (p.choices[x.id] && !reopened.has(x.id) ? foldedRow(p, x, v) : openRow(p, x)))),
     h(
-      'div',
-      { class: 'unit-list' },
-      p.professionals.map((x) => {
-        const chosen = p.choices[x.id]?.choice;
-        const row: HTMLElement = h(
-          'div',
-          { class: 'role-row proposal-row', 'data-choice': chosen ?? null },
-          h('div', { class: 'unit-top' }, h('span', { class: 'unit-title' }, x.title), h('span', { class: 'muted small' }, FROM_LABEL(x))),
-          h('div', { class: 'unit-why small' }, x.why),
-          h('div', { class: 'muted small' }, 'Evidence: ', evidence(x.evidence)),
-          x.covered ? h('div', { class: 'small hint' }, `Your rules already cover: ${x.covered}`) : null,
-          x.paths?.length ? h('div', { class: 'muted small' }, 'Scope: ', evidence(x.paths)) : null,
-          h(
-            'div',
-            { class: 'choices', role: 'group', 'aria-label': `Your choice for ${x.title}` },
-            (Object.keys(CHOICE_LABEL) as ProposalChoice[]).map((c) =>
-              h(
-                'button',
-                {
-                  type: 'button',
-                  class: `pill${chosen === c ? ' pill-primary' : ''}`,
-                  'aria-pressed': chosen === c ? 'true' : 'false',
-                  title: CHOICE_HINT[c],
-                  onclick: () => (chosen === c ? undefined : void choose(x.id, c, row)),
-                },
-                CHOICE_LABEL[c],
-              ),
-            ),
-          ),
-        );
-        return row;
-      }),
+      'p',
+      { class: hint.tone === 'quiet' ? 'muted small' : `hint${hint.tone === 'todo' ? ' hint-amber' : ''}` },
+      hint.text,
+      hint.command ? h('span', { class: 'mono' }, say(hint.command)) : null,
+      hint.after ?? null,
     ),
-    left
-      ? h('p', { class: 'muted small' }, `${left} still to choose. Every discipline is offered: keeping to your own rules is a choice, not a refusal.`)
-      : p.applied
-        ? h('p', { class: 'hint' }, `The hires are cards on the board (${localStamp(p.applied.at)}). Their research starts when you ask.`)
-        : hired.length
-          ? h('p', { class: 'hint' }, "Every professional has a choice. Ask your agent to apply them: it adds the cards to the board, and the work starts when you ask.")
-          : h('p', { class: 'muted small' }, 'Nothing chosen to hire: the repository keeps to its own rules.'),
   );
 }
 
@@ -557,77 +809,39 @@ function units(v: StaffView): HTMLElement | null {
 
 /**
  * Every unit ready for approval on one form (docs/plans/chat-and-probe.md,
- * part 5): each keeps its own typed id (D1), and one button approves the
- * ones filled in, one act each, as the unit page does.
+ * part 5): each with Open to read it first, and one click approves them all
+ * at the digests shown, or none if one changed.
  */
 function approveSeveral(ready: StaffUnit[]): HTMLElement {
   const paired = state.owner.paired;
   const result = h('div', { class: 'act-result' });
-  const key = (u: StaffUnit) => `approve:${u.ref}:${u.digest}`;
-  const rows = ready.map((u) => {
-    const input = h('input', {
-      class: 'mono',
-      value: typed.get(key(u)) ?? '',
-      placeholder: `type ${u.id}`,
-      autocomplete: 'off',
-      spellcheck: 'false',
-      disabled: !paired,
-      'aria-label': `Type ${u.id} to approve ${u.ref}`,
-      oninput: () => {
-        typed.set(key(u), input.value);
-        sync();
-      },
-    });
-    return { u, input };
-  });
-  const filled = () => rows.filter(({ input }) => input.value.trim() !== '');
-  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Approve');
-  const sync = () => {
-    const chosen = filled();
-    for (const { u, input } of rows) input.setAttribute('aria-invalid', String(input.value.trim() !== '' && input.value.trim() !== u.id));
-    // A wrong id anywhere holds the button: it approves exactly what was typed, or nothing.
-    button.disabled = !paired || !chosen.length || chosen.some(({ u, input }) => input.value.trim() !== u.id);
-    button.textContent = chosen.length > 1 ? `Approve ${chosen.length}` : 'Approve';
-  };
-  sync();
-  const submit = async () => {
+  const button = h('button', { type: 'button', class: 'pill pill-primary pill-act', disabled: !paired }, `Approve all ${ready.length}`);
+  button.onclick = async () => {
     button.toggleAttribute('data-busy', true);
-    const failed: string[] = [];
-    let approved = 0;
+    button.disabled = true;
     try {
-      for (const { u, input } of filled()) {
-        const out = await api.approve(u.ref, u.digest, input.value);
-        if (out.ok) {
-          approved++;
-          typed.delete(key(u));
-        } else failed.push(`${u.ref}:`, ...out.lines.map((l) => `  ${l}`));
-      }
+      const out = await api.approve(ready.map((u) => ({ ref: u.ref, digest: u.digest })));
+      const n = out.approved?.length ?? 0;
+      if (out.ok) toast(`Approved ${n === 1 ? 'one unit' : `${n} units`}`);
+      else mount(result, h('pre', { class: 'lines lines-error' }, say(out.lines.join('\n'))));
+      await loadStaff();
+      if (out.ok) renderNow();
     } catch (err) {
-      failed.push(message(err));
+      mount(result, h('div', { class: 'banner banner-error' }, message(err)));
       await loadOwner();
     }
-    if (approved) toast(`Approved ${approved === 1 ? 'one unit' : `${approved} units`}`);
-    if (failed.length) mount(result, h('pre', { class: 'lines lines-error' }, failed.join('\n')));
     button.removeAttribute('data-busy');
-    // Each approval is its own act; what's left to approve renders from the new state.
-    if (approved) await loadStaff();
+    button.disabled = !state.owner.paired;
   };
   return h(
-    'form',
-    {
-      class: 'confirm approve approve-several',
-      onsubmit: (e: Event) => {
-        e.preventDefault();
-        if (!button.disabled) void submit();
-      },
-    },
-    h('p', null, `${ready.length} units are ready for your approval. Open each to read what it asks of the agents, then type its id to approve it; leave one empty to decide later.`),
-    rows.map(({ u, input }) =>
+    'div',
+    { class: 'confirm approve approve-several' },
+    h('p', null, `${ready.length} units are ready for your approval. Open each to read what it asks of the agents; Approve all approves them at the digests shown here.`),
+    ready.map((u) =>
       h(
         'div',
         { class: 'approve-row' },
         h('span', { class: 'field-label' }, h('span', { class: 'mono' }, u.ref), ' ', h('span', { class: 'muted' }, `${u.short}${u.fromCatalog ? " · LORE's catalog, unchanged" : ''}`)),
-        input,
         h('button', { type: 'button', class: 'pill', onclick: () => openUnit(u.ref) }, 'Open'),
       ),
     ),
@@ -718,7 +932,7 @@ export async function renderUnitPage(body: HTMLElement, ref: string, current: ()
       ),
       d.compared ? section(`Against ${d.compared.with}, which the lock holds`, diffLines(d.compared.lines)) : null,
       d.issues.length
-        ? h('div', { class: 'banner banner-error' }, h('ul', null, d.issues.map((i) => h('li', null, `${i.level}: ${i.message}${i.at ? ` (${i.at})` : ''}`))))
+        ? h('div', { class: 'banner banner-error' }, h('ul', null, d.issues.map((i) => h('li', null, say(`${i.level}: ${i.message}${i.at ? ` (${i.at})` : ''}`)))))
         : null,
       d.description ? h('p', null, d.description) : null,
       d.limitations ? h('p', { class: 'hint hint-amber' }, `Limitations: ${d.limitations}`) : null,
@@ -772,30 +986,21 @@ export async function renderUnitPage(body: HTMLElement, ref: string, current: ()
 function approval(d: StaffUnitDetail, body: HTMLElement, current: () => boolean): Child {
   if (d.state === 'active') return h('p', { class: 'hint' }, 'Active: the lock holds it at this digest.');
   if (d.state === 'approved') return h('p', { class: 'hint' }, `Approved ${localStamp(d.approved)}. Activating puts it to work.`);
-  if (!d.approvable) return d.why ? h('p', { class: 'hint hint-amber' }, d.why.replace(/^it /, 'It ')) : null;
+  if (!d.approvable) return d.why ? h('p', { class: 'hint hint-amber' }, say(d.why.replace(/^it /, 'It '))) : null;
   const paired = state.owner.paired;
   const result = h('div', { class: 'act-result' });
-  const input = h('input', {
-    class: 'mono',
-    placeholder: `type ${d.id}`,
-    autocomplete: 'off',
-    spellcheck: 'false',
-    disabled: !paired,
-    'aria-label': `Type ${d.id} to approve it`,
-    oninput: () => (button.disabled = input.value.trim() !== d.id),
-  });
-  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Approve');
+  const button = h('button', { type: 'submit', class: 'pill pill-primary pill-act', disabled: !paired }, `Approve ${d.ref}`);
   const submit = async () => {
     button.toggleAttribute('data-busy', true);
     try {
-      const out = await api.approve(d.ref, d.digest, input.value);
+      const out = await api.approve([{ ref: d.ref, digest: d.digest }]);
       if (out.ok) {
         toast(`Approved ${d.ref}`);
         await loadStaff();
         if (current()) await renderUnitPage(body, d.ref, current);
         return;
       }
-      mount(result, h('pre', { class: 'lines lines-error' }, out.lines.join('\n')));
+      mount(result, h('pre', { class: 'lines lines-error' }, say(out.lines.join('\n'))));
     } catch (err) {
       mount(result, h('div', { class: 'banner banner-error' }, message(err)));
       await loadOwner();
@@ -811,8 +1016,7 @@ function approval(d: StaffUnitDetail, body: HTMLElement, current: () => boolean)
         if (!button.disabled) void submit();
       },
     },
-    h('p', null, `Ready for your approval${d.fromCatalog ? '' : ', after its review'}. Read what it asks of the agents below, then:`),
-    h('label', { class: 'field' }, h('span', { class: 'field-label' }, `Approve ${d.ref} at ${d.short}? `, h('span', { class: 'muted' }, `Type "${d.id}" to approve it.`)), input),
+    h('p', null, `Ready for your approval${d.fromCatalog ? '' : ', after its review'}, at ${d.short}. Read what it asks of the agents below, then:`),
     h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command(`lore profile approve ${d.ref}`)),
     result,
   );
