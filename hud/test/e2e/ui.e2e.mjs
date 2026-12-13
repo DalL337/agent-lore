@@ -295,7 +295,7 @@ try {
   const staff = await js(`({ text: document.querySelector('.drawer-body').textContent, owner: [...document.querySelectorAll('.drawer .cmd')].map((c) => c.textContent), forms: document.querySelectorAll('.drawer .confirm').length })`);
   check('Staff, from a background HUD: what is hired, and `lore hud --owner` to act', /Nothing is hired/.test(staff.text) && staff.owner.includes('lore hud --owner') && staff.forms === 0, JSON.stringify(staff.owner));
 
-  // Proposed staff, applied once by an agent: QA hired then, the Game UI designer still to choose.
+  // Proposed staff, applied once by an agent: QA hired then; the Game UI designer and a docs writer still to choose.
   const at = new Date().toISOString();
   const probeFile = path.join(demo, '.lore', 'probe', 'e2e.json');
   await mkdir(path.dirname(probeFile), { recursive: true });
@@ -309,6 +309,7 @@ try {
       professionals: [
         { id: 'qa', title: 'QA', from: 'catalog', ref: 'qa@1.0.0', why: 'It has tests.', evidence: ['lore/'] },
         { id: 'game-ui', title: 'Game UI designer', from: 'write', why: 'Menus and the HUD.', evidence: ['lore/'] },
+        { id: 'docs', title: 'Docs writer', from: 'write', why: 'It has a README.', evidence: ['lore/'] },
       ],
       choices: { qa: { choice: 'hire', by: 'claude-e2e', at } },
       applied: { at, by: 'claude-e2e', cards: { ':profile': 'c-profile' }, hired: ['qa'] },
@@ -319,34 +320,75 @@ try {
   await js(`document.querySelector('.drawer.open .staff-sec') || document.querySelector('.nav-link[data-panel=staff]').click()`);
   await until(`!!document.querySelector('.drawer.open .proposal-row[data-id=game-ui]')`, 'proposal rendered');
   const toasts = `[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent)`;
-  const marked = await js(`(() => {
-    const chosen = document.querySelector('.proposal-row[data-id=qa] .pill-chosen');
-    return { text: chosen?.textContent, pressed: chosen?.getAttribute('aria-pressed'), by: document.querySelector('.proposal-row[data-id=qa] .chosen-by')?.textContent,
-      height: Math.round(chosen?.getBoundingClientRect().height ?? 0), hired: document.querySelector('.drawer-body').textContent.includes('Not hired yet. You chose one professional to hire') };
+  const row = (id) => `document.querySelector('.proposal-row[data-id=${id}]')`;
+  const hiredList = `[...document.querySelectorAll('.hired-list li')].map((li) => li.textContent)`;
+  const first = await js(`(() => {
+    const qa = ${row('qa')};
+    return { order: [...document.querySelectorAll('.proposal-row')].map((r) => r.dataset.id + (r.classList.contains('is-folded') ? ':folded' : ':open')),
+      state: qa.querySelector('.choice-state')?.textContent, card: qa.querySelector('.card-state')?.textContent, by: qa.querySelector('.chosen-by')?.textContent,
+      change: !!qa.querySelector('.fold-change'), pills: qa.querySelectorAll('.choices .pill').length, hired: ${hiredList},
+      height: Math.round(${row('game-ui')}.querySelector('.choices .pill').getBoundingClientRect().height) };
   })()`);
   check(
-    'Proposed staff: the choice made is marked and says who recorded it; the targets are 44px; "Hired" says the choice is recorded',
-    marked.text === '✓Hire' && marked.pressed === 'true' && /recorded by claude-e2e/.test(marked.by ?? '') && marked.height >= 44 && marked.hired,
-    JSON.stringify(marked),
+    'Proposed staff: the one still to choose is open at the top; the decided one is a line (Hired, its card, who) with Change; "Hired" names it',
+    first.order.join() === 'game-ui:open,docs:open,qa:folded' && first.state === '✓Hired' && first.card === 'card on the board' && /recorded by claude-e2e/.test(first.by ?? '') &&
+      first.change && first.pills === 0 && first.hired.join() === '✓QAcard on the board' && first.height >= 44,
+    JSON.stringify(first),
   );
-  // Clicking the choice made already records nothing, and says so.
-  await js(`document.querySelector('.proposal-row[data-id=qa] .pill-chosen').click()`);
-  await until(`${toasts}.some((t) => t.includes('“Hire” is chosen already'))`, 'already-chosen toast');
-  const already = await js(`${toasts}.find((t) => t.includes('chosen already'))`);
-  check('Proposed staff: clicking the choice made already says it stands', already === 'QA: “Hire” is chosen already (recorded by claude-e2e). Its card is on the board. 1 still to choose.', already);
-  // Hiring the Game UI designer: a toast with the next step, the file records it, and the hint names the missing card.
-  await js(`[...document.querySelectorAll('.proposal-row[data-id=game-ui] .pill')].find((b) => b.textContent === 'Hire').click()`);
-  await until(`${toasts}.some((t) => t.startsWith('Game UI designer: hire.'))`, 'choice toast');
-  const chose = await js(`({ toast: ${toasts}.find((t) => t.startsWith('Game UI designer')), hint: document.querySelector('.drawer .proposal-row').closest('.staff-sec').querySelector('p.hint-amber')?.textContent, chosen: document.querySelector('.proposal-row[data-id=game-ui] .pill-chosen')?.textContent })`);
+  // Change opens it with its choice pressed and focused; pressing that choice again keeps it and folds it back.
+  await js(`${row('qa')}.querySelector('.fold-change').click()`);
+  await until(`!${row('qa')}.classList.contains('is-folded')`, 'QA reopened');
+  const reopened = await js(`(() => { const b = ${row('qa')}.querySelector('.pill[aria-pressed=true]'); return { text: b?.textContent, focused: document.activeElement === b, others: [...${row('qa')}.querySelectorAll('.pill[aria-pressed=false]')].map((x) => x.textContent) }; })()`);
+  check('Proposed staff: Change reopens the row, its choice pressed ("Hired") and focused', reopened.text === '✓Hired' && reopened.focused && reopened.others.join() === 'Keep to my rules,Not now', JSON.stringify(reopened));
+  await js(`${row('qa')}.querySelector('.pill[aria-pressed=true]').click()`);
+  await until(`${row('qa')}?.classList.contains('is-folded')`, 'QA folded back');
+  await until(`${toasts}.some((t) => t.startsWith('QA: still hired'))`, 'kept toast');
+  const kept = await js(`({ toast: ${toasts}.find((t) => t.startsWith('QA: still')), focus: document.activeElement?.classList.contains('fold-change') && document.activeElement.closest('.proposal-row')?.dataset.id })`);
+  check('Proposed staff: pressing the choice again keeps it, folds the row, and focuses its Change', kept.toast === 'QA: still hired (recorded by claude-e2e). Its card is on the board. 2 still to choose.' && kept.focus === 'qa', JSON.stringify(kept));
+  // Hire: the button says Hired at once; once recorded, the row folds, waiting for its card, and focus goes to the next one still to choose.
+  const flipped = await js(`(() => { const b = [...${row('game-ui')}.querySelectorAll('.pill')].find((x) => x.textContent === 'Hire'); b.focus(); b.click(); return { text: b.textContent, pressed: b.getAttribute('aria-pressed') }; })()`);
+  await until(`${row('game-ui')}?.classList.contains('is-folded')`, 'Game UI designer folded');
+  await until(`${toasts}.some((t) => t.startsWith('Game UI designer: hired.'))`, 'choice toast');
+  const focused = `({ row: document.activeElement?.closest('.proposal-row')?.dataset.id, text: document.activeElement?.textContent })`;
+  const chose = await js(`({ toast: ${toasts}.find((t) => t.startsWith('Game UI designer')), state: ${row('game-ui')}.querySelector('.choice-state')?.textContent, card: ${row('game-ui')}.querySelector('.card-state')?.textContent,
+    by: ${row('game-ui')}.querySelector('.chosen-by')?.textContent, hired: ${hiredList}, focus: ${focused} })`);
   const recorded = JSON.parse(await readFile(probeFile, 'utf8')).choices['game-ui'];
   check(
-    'Proposed staff: a choice shows what happens next, and a hire without a card asks for an apply',
-    chose.toast === 'Game UI designer: hire. An agent adds its card when you ask it to apply the choices.' &&
-      chose.hint === "1 hire isn't on the board yet: Game UI designer. Ask your agent to apply it: it runs lore probe apply, which adds only the missing card." &&
-      chose.chosen === '✓Hire' &&
-      recorded?.choice === 'hire' &&
-      recorded?.by === 'hud',
-    JSON.stringify({ ...chose, recorded }),
+    'Proposed staff: Hire turns into "Hired" on the spot, then the row folds (waiting for its card), "Hired" lists it, and focus moves to the next one to choose',
+    flipped.text === '✓Hired' && flipped.pressed === 'true' &&
+      chose.state === '✓Hired' && chose.card === 'waiting for its card' && /in the HUD/.test(chose.by ?? '') &&
+      chose.toast === 'Game UI designer: hired. An agent adds its card when you ask it to apply the choices. 1 still to choose.' &&
+      chose.hired.join() === '✓QAcard on the board,✓Game UI designerwaiting for its card' && chose.focus.row === 'docs' && chose.focus.text === 'Hire' &&
+      recorded?.choice === 'hire' && recorded?.by === 'hud',
+    JSON.stringify({ flipped, ...chose, recorded }),
+  );
+  // Not now on the last one: "Set aside", folded, focus on its Change; the amber hint names the hire without a card.
+  const flipLast = await js(`(() => { const b = [...${row('docs')}.querySelectorAll('.pill')].find((x) => x.textContent === 'Not now'); b.focus(); b.click(); return b.textContent; })()`);
+  await until(`${row('docs')}?.classList.contains('is-folded')`, 'docs folded');
+  await until(`${toasts}.some((t) => t.startsWith('Docs writer: set aside.'))`, 'set-aside toast');
+  const last = await js(`({ toast: ${toasts}.find((t) => t.startsWith('Docs writer')), state: ${row('docs')}.querySelector('.choice-state')?.textContent, card: !!${row('docs')}.querySelector('.card-state'),
+    hint: ${row('docs')}.closest('.staff-sec').querySelector('p.hint-amber')?.textContent, open: document.querySelectorAll('.proposal-row:not(.is-folded)').length, focus: ${focused} })`);
+  check(
+    'Proposed staff: the last choice folds too ("Set aside"), focus goes to its Change, and the amber hint asks for an apply',
+    flipLast === '✓Set aside' && last.state === '✓Set aside' && !last.card && last.open === 0 &&
+      last.toast === 'Docs writer: set aside. Nothing is hired for it, and a later probe can offer it again.' &&
+      last.hint === "1 hire isn't on the board yet: Game UI designer. Ask your agent to apply it: it runs lore probe apply, which adds only the missing card." &&
+      last.focus.row === 'docs' && last.focus.text === 'Change',
+    JSON.stringify({ flipLast, ...last }),
+  );
+  // A choice the server refuses: the button's new words go back, with an error toast; nothing folds as the refused choice.
+  await js(`window.realFetch = window.fetch; window.fetch = (u, o) => String(u).includes('/probe/choose') ? Promise.resolve(new Response(JSON.stringify({ error: 'refused in the test' }), { status: 409, headers: { 'Content-Type': 'application/json' } })) : window.realFetch(u, o)`);
+  await js(`${row('game-ui')}.querySelector('.fold-change').click()`);
+  await until(`!${row('game-ui')}.classList.contains('is-folded')`, 'Game UI designer reopened');
+  const flip2 = await js(`(() => { const b = [...${row('game-ui')}.querySelectorAll('.pill')].find((x) => x.textContent === 'Not now'); b.click(); return b.textContent; })()`);
+  await until(`${toasts}.includes('refused in the test')`, 'refusal toast');
+  const refused = await js(`({ open: !${row('game-ui')}.classList.contains('is-folded'), pressed: ${row('game-ui')}.querySelector('.pill[aria-pressed=true]')?.textContent, setAside: ${row('game-ui')}.textContent.includes('Set aside'), error: !!document.querySelector('#toasts .toast-error') })`);
+  await js(`window.fetch = window.realFetch`);
+  const still = JSON.parse(await readFile(probeFile, 'utf8')).choices['game-ui'];
+  check(
+    'Proposed staff: a refused choice goes back to what the server holds, with an error toast',
+    flip2 === '✓Set aside' && refused.open && refused.pressed === '✓Hired' && !refused.setAside && refused.error && still?.choice === 'hire',
+    JSON.stringify({ flip2, ...refused, still }),
   );
 
   // A pairing link is taken out of the address at once, and a refused one says why.

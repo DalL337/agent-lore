@@ -1868,6 +1868,83 @@ body.drawer-push main {
   margin-left: 2px;
 }
 
+/* A decided professional folds to one line: its state, its card, who chose and when, and Change.
+   Only what still needs the owner stays open. */
+.proposal-row.is-folded {
+  padding: 6px 8px 6px 11px;
+}
+
+.fold-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.fold-line .unit-title {
+  flex: 0 1 auto;
+}
+
+/* Who chose and when sits under the line, so Change stays beside the state at any drawer width. */
+.fold-line .chosen-by {
+  order: 10;
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
+.choice-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 12px var(--mono);
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-dim);
+}
+
+.choice-state[data-choice='hire'] {
+  color: #a5e8bd;
+  background: rgba(50, 205, 100, 0.12);
+  border-color: rgba(50, 205, 100, 0.45);
+}
+
+.choice-state[data-choice='rules'] {
+  color: #c5cae9;
+  background: rgba(92, 107, 192, 0.18);
+  border-color: rgba(121, 134, 203, 0.45);
+}
+
+.card-state[data-card='board'] { color: #8be0a8; }
+.card-state[data-card='waiting'] { color: #ffd479; }
+
+/* Change: 32px to see, 44px to hit. */
+.fold-change {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 14px;
+  margin-left: auto;
+}
+
+.fold-change::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+
+ul.plain.hired-list {
+  margin: 6px 0;
+}
+
+.hired-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
 .unit-changes {
   display: flex;
   flex-wrap: wrap;

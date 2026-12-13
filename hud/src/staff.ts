@@ -9,8 +9,8 @@
 // gives the commands the owner runs at a terminal. Agents can read all of
 // it; none of it acts for them.
 
-import { CHOICE_LABEL, choiceToast, hiredNote, IN_HUD, proposalHint, settled, unchosen } from '../shared/proposal.ts';
-import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
+import { CARD_STATE, CHOICE_LABEL, CHOSEN_LABEL, choiceToast, hiredNote, proposalHint, rowOrder, rowSummary, settled, unchosen, whoChose } from '../shared/proposal.ts';
+import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, ProposedProfessional, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
 import { toast } from './actions.ts';
 import { api, ownerSession, setOwnerSession } from './api.ts';
 import { h, localStamp, mount, type Child } from './dom.ts';
@@ -208,7 +208,9 @@ const typed = new Map<string, string>();
 
 /** Render the panel; unchanged data leaves it as it is, so typing isn't lost to an unrelated update. */
 export function renderStaff(el: HTMLElement) {
-  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError]);
+  // A choice playing out (its button's new words, then the fold) holds the panel still; it renders when that's done.
+  if (holding) return;
+  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError, [...reopened]]);
   if (signature === rendered && el.childElementCount) return;
   rendered = signature;
   const v = state.staff;
@@ -264,10 +266,26 @@ function activationSection(v: StaffView): HTMLElement {
       v.proposal
         ? `${or ? 'Or choose' : 'Choose'} from the proposed staff in this panel.`
         : [`${or ? 'Or ask' : 'Ask'} an agent to probe this repository and propose the professionals its work could use: it runs `, h('span', { class: 'mono' }, 'lore probe'), '.'];
+    // The owner's hires in a proposal, by name with their cards: recorded choices, and what puts them to work.
+    const note = hiredNote(v.project, v.proposal);
     return section(
       'Hired',
-      // The owner's hires in a proposal are recorded choices, not yet hired: the note says what completes them.
-      h('p', { class: 'muted' }, hiredNote(v.project, v.proposal)),
+      h('p', { class: 'muted' }, note.lead),
+      note.hires.length
+        ? h(
+            'ul',
+            { class: 'plain hired-list' },
+            note.hires.map((x) =>
+              h(
+                'li',
+                null,
+                h('span', { class: 'choice-state', 'data-choice': 'hire' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), x.title),
+                h('span', { class: 'card-state small', 'data-card': x.onBoard ? 'board' : 'waiting' }, CARD_STATE[x.onBoard ? 'board' : 'waiting']),
+              ),
+            ),
+          )
+        : null,
+      note.tail ? h('p', { class: 'muted small' }, note.tail) : null,
       // Only what this repository's files point to is offered by name; nothing else is guessed.
       a.matches.length
         ? [
@@ -464,73 +482,192 @@ const CHOICE_HINT: Record<ProposalChoice, string> = {
 const FROM_LABEL = (x: Proposal['professionals'][number]) =>
   x.from === 'catalog' ? `in LORE's catalog: ${x.ref}` : x.from === 'base' ? `specializes ${x.ref}` : 'to write for this repository';
 
+/** Decided professionals the owner reopened with Change, to choose again; a choice folds them back. Kept per proposal. */
+const reopened = new Set<string>();
+let reopenedFor = '';
+/** True while a choice plays out: live updates wait, so the row isn't swapped out from under its own animation. */
+let holding = false;
+
+/** How long a pressed button shows its new words before its row folds, and how long the fold and the reopening take. */
+const BEAT_MS = 450;
+const FOLD_MS = 280;
+const OPEN_MS = 320;
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const rowEl = (id: string) => document.querySelector<HTMLElement>(`.proposal-row[data-id="${CSS.escape(id)}"]`);
+
+/** Render the panel now, past the unchanged-data check (local state such as a reopened row changed). */
+function renderNow() {
+  rendered = '';
+  rerender();
+}
+
+/** The pressed button takes its new words at once, before anything is sent: the control itself acknowledges the press. */
+function pressed(row: HTMLElement, button: HTMLButtonElement, choice: ProposalChoice) {
+  for (const b of row.querySelectorAll<HTMLButtonElement>('.choices .pill')) {
+    const c = b.dataset.choice as ProposalChoice;
+    const on = b === button;
+    b.classList.toggle('pill-chosen', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.replaceChildren(...(on ? [h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), CHOSEN_LABEL[choice]] : [CHOICE_LABEL[c]]));
+  }
+  row.setAttribute('aria-busy', 'true');
+}
+
+/** Fold a row toward one line; skipped when the owner asked for less motion. */
+async function fold(row: HTMLElement) {
+  if (still()) return;
+  const from = row.getBoundingClientRect().height;
+  row.style.overflow = 'hidden';
+  await row
+    .animate([{ height: `${from}px`, opacity: 1 }, { height: '62px', opacity: 0.5 }], { duration: FOLD_MS, easing: 'ease-in-out' })
+    .finished.catch(() => {});
+}
+
+/** Ease a row that just rendered from its old height to its new one. */
+function settle(row: HTMLElement | null, from: number, ms: number) {
+  if (!row || still()) return;
+  const to = row.getBoundingClientRect().height;
+  row.style.overflow = 'hidden';
+  const a = row.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: ms, easing: 'ease' });
+  void a.finished.catch(() => {}).then(() => row.style.removeProperty('overflow'));
+}
+
+/** After a choice: the next professional still to choose, else the Change button of the row just folded. */
+function focusAfter(id: string) {
+  const next = document.querySelector<HTMLElement>('.proposal-row:not(.is-folded) .choices .pill');
+  (next ?? rowEl(id)?.querySelector<HTMLElement>('.fold-change'))?.focus();
+}
+
+/**
+ * A choice: the button says it at once (Hired, Kept to your rules, Set
+ * aside), the request goes, and once the server records it the row folds to
+ * one line. A refusal puts back what the server holds, with an error toast.
+ */
+async function choose(id: string, choice: ProposalChoice, row: HTMLElement, button: HTMLButtonElement) {
+  const hadFocus = row.contains(document.activeElement);
+  holding = true;
+  pressed(row, button, choice);
+  let out: { lines: string[] } | null = null;
+  let failed: unknown = null;
+  await Promise.all([api.choose(id, choice).then((o) => void (out = o), (err) => void (failed = err)), pause(BEAT_MS)]);
+  if (failed !== null) {
+    holding = false;
+    renderNow();
+    toast(message(failed), 'error');
+    if (hadFocus) rowEl(id)?.querySelector<HTMLElement>('.choices .pill[aria-pressed="true"], .choices .pill, .fold-change')?.focus();
+    return;
+  }
+  await fold(row);
+  reopened.delete(id);
+  holding = false;
+  await loadStaff();
+  renderNow();
+  const folded = rowEl(id);
+  if (folded && !still()) folded.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  // The reloaded proposal says what happens next; if it didn't reload, the server's own line still confirms the choice.
+  const now = state.staff?.proposal;
+  toast(now?.choices[id]?.choice === choice ? choiceToast(now, id) : ((out as { lines: string[] } | null)?.lines[0] ?? 'Recorded.'));
+  if (hadFocus) focusAfter(id);
+}
+
+/** Pressing the choice already made, in a reopened row, keeps it: nothing is sent, and the row folds back. */
+async function keep(p: Proposal, id: string, row: HTMLElement) {
+  const hadFocus = row.contains(document.activeElement);
+  holding = true;
+  await fold(row);
+  reopened.delete(id);
+  holding = false;
+  renderNow();
+  toast(choiceToast(p, id, true));
+  if (hadFocus) rowEl(id)?.querySelector<HTMLElement>('.fold-change')?.focus();
+}
+
+/** Change: a folded row opens again, with its choice pressed, to choose anew. */
+function reopen(id: string) {
+  const from = rowEl(id)?.getBoundingClientRect().height ?? 0;
+  reopened.add(id);
+  renderNow();
+  const row = rowEl(id);
+  settle(row, from, OPEN_MS);
+  row?.querySelector<HTMLElement>('.choices .pill[aria-pressed="true"]')?.focus();
+}
+
+const evidence = (paths: string[]) => paths.map((e, i) => [i ? ', ' : '', h('span', { class: 'mono' }, e)]);
+
+/** A decided professional on one line: its state, its card for a hire, who chose and when, and Change. */
+function foldedRow(p: Proposal, x: ProposedProfessional): HTMLElement {
+  const s = rowSummary(p, x.id, localStamp)!;
+  return h(
+    'div',
+    { class: 'role-row proposal-row is-folded', 'data-id': x.id, 'data-choice': s.choice },
+    h(
+      'div',
+      { class: 'fold-line' },
+      h('span', { class: 'unit-title' }, x.title),
+      h('span', { class: 'choice-state', 'data-choice': s.choice }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), s.label),
+      s.card ? h('span', { class: 'card-state small', 'data-card': s.card }, CARD_STATE[s.card]) : null,
+      h('span', { class: 'chosen-by small' }, `${s.when} · ${s.who}`),
+      h('button', { type: 'button', class: 'pill pill-quiet fold-change', 'aria-expanded': 'false', 'aria-label': `Change your choice for ${x.title}`, onclick: () => (holding ? undefined : reopen(x.id)) }, 'Change'),
+    ),
+  );
+}
+
+/** A professional with its reasons and the three choices: still to choose, or reopened with Change. */
+function openRow(p: Proposal, x: ProposedProfessional): HTMLElement {
+  const made = p.choices[x.id];
+  const chosen = made?.choice;
+  const row: HTMLElement = h(
+    'div',
+    { class: 'role-row proposal-row', 'data-id': x.id, 'data-choice': chosen ?? null, 'data-reopened': made ? 'true' : null },
+    h('div', { class: 'unit-top' }, h('span', { class: 'unit-title' }, x.title), h('span', { class: 'muted small' }, FROM_LABEL(x))),
+    h('div', { class: 'unit-why small' }, x.why),
+    h('div', { class: 'muted small' }, 'Evidence: ', evidence(x.evidence)),
+    x.covered ? h('div', { class: 'small hint' }, `Your rules already cover: ${x.covered}`) : null,
+    x.paths?.length ? h('div', { class: 'muted small' }, 'Scope: ', evidence(x.paths)) : null,
+    h(
+      'div',
+      { class: 'choices', role: 'group', 'aria-label': `Your choice for ${x.title}` },
+      (Object.keys(CHOICE_LABEL) as ProposalChoice[]).map((c) => {
+        const button: HTMLButtonElement = h(
+          'button',
+          {
+            type: 'button',
+            class: `pill pill-choice${chosen === c ? ' pill-chosen' : ''}`,
+            'data-choice': c,
+            'aria-pressed': chosen === c ? 'true' : 'false',
+            title: chosen === c ? 'Keep this choice' : CHOICE_HINT[c],
+            // One choice plays out at a time; a click meanwhile would be lost to its re-render.
+            onclick: () => void (holding ? undefined : chosen === c ? keep(p, x.id, row) : choose(x.id, c, row, button)),
+          },
+          chosen === c ? [h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), CHOSEN_LABEL[c]] : CHOICE_LABEL[c],
+        );
+        return button;
+      }),
+      made ? h('span', { class: 'chosen-by small' }, `${localStamp(made.at)} · ${whoChose(made.by)}`) : null,
+    ),
+  );
+  return row;
+}
+
 /**
  * What an agent made of `lore probe`: the kind of repository and every
  * discipline its work touches, each with its evidence and what the
  * repository's own rules already cover. Choosing isn't an owner-gated act,
- * since nothing becomes active, so any tab can choose.
+ * since nothing becomes active, so any tab can choose. The professionals
+ * still to choose come first, expanded; each one decided folds to a line.
  */
 function proposal(p: Proposal): HTMLElement {
+  if (reopenedFor !== p.at) {
+    reopened.clear();
+    reopenedFor = p.at;
+  }
   const hint = proposalHint(p, localStamp);
-  const choose = async (id: string, choice: ProposalChoice, row: HTMLElement) => {
-    // The panel renders anew from the reloaded proposal; a keyboard user keeps their place on the choice just made.
-    const hadFocus = row.contains(document.activeElement);
-    row.toggleAttribute('data-busy', true);
-    try {
-      const out = await api.choose(id, choice);
-      await loadStaff();
-      // The reloaded proposal says what happens next; if it didn't reload, the server's own line still confirms the choice.
-      const now = state.staff?.proposal;
-      toast(now?.choices[id]?.choice === choice ? choiceToast(now, id) : (out.lines[0] ?? 'Recorded.'));
-      if (hadFocus) document.querySelector<HTMLElement>(`.proposal-row[data-id="${CSS.escape(id)}"] .pill[aria-pressed="true"]`)?.focus();
-    } catch (err) {
-      toast(message(err), 'error');
-      row.removeAttribute('data-busy');
-    }
-  };
-  const evidence = (paths: string[]) => paths.map((e, i) => [i ? ', ' : '', h('span', { class: 'mono' }, e)]);
   return section(
     'Proposed staff',
     h('p', null, h('strong', null, p.kind.name), h('span', { class: 'muted small' }, ` · an agent's reading of the repository (${p.by}, ${localStamp(p.at)}): evidence, not fact`)),
     h('p', { class: 'muted small' }, 'Evidence: ', evidence(p.kind.evidence)),
-    h(
-      'div',
-      { class: 'unit-list' },
-      p.professionals.map((x) => {
-        const made = p.choices[x.id];
-        const chosen = made?.choice;
-        const row: HTMLElement = h(
-          'div',
-          { class: 'role-row proposal-row', 'data-id': x.id, 'data-choice': chosen ?? null },
-          h('div', { class: 'unit-top' }, h('span', { class: 'unit-title' }, x.title), h('span', { class: 'muted small' }, FROM_LABEL(x))),
-          h('div', { class: 'unit-why small' }, x.why),
-          h('div', { class: 'muted small' }, 'Evidence: ', evidence(x.evidence)),
-          x.covered ? h('div', { class: 'small hint' }, `Your rules already cover: ${x.covered}`) : null,
-          x.paths?.length ? h('div', { class: 'muted small' }, 'Scope: ', evidence(x.paths)) : null,
-          h(
-            'div',
-            { class: 'choices', role: 'group', 'aria-label': `Your choice for ${x.title}` },
-            (Object.keys(CHOICE_LABEL) as ProposalChoice[]).map((c) =>
-              h(
-                'button',
-                {
-                  type: 'button',
-                  class: `pill pill-choice${chosen === c ? ' pill-chosen' : ''}`,
-                  'aria-pressed': chosen === c ? 'true' : 'false',
-                  title: CHOICE_HINT[c],
-                  // The choice made already records nothing new; the toast says it stands, and who made it.
-                  onclick: () => (chosen === c ? toast(choiceToast(p, x.id, true)) : void choose(x.id, c, row)),
-                },
-                chosen === c ? h('span', { class: 'check', 'aria-hidden': 'true' }, '✓') : null,
-                CHOICE_LABEL[c],
-              ),
-            ),
-            made ? h('span', { class: 'chosen-by small' }, `Chosen ${localStamp(made.at)} · ${made.by === IN_HUD ? 'in the HUD' : `recorded by ${made.by}`}`) : null,
-          ),
-        );
-        return row;
-      }),
-    ),
+    h('div', { class: 'unit-list' }, rowOrder(p).map((x) => (p.choices[x.id] && !reopened.has(x.id) ? foldedRow(p, x) : openRow(p, x)))),
     h(
       'p',
       { class: hint.tone === 'quiet' ? 'muted small' : `hint${hint.tone === 'todo' ? ' hint-amber' : ''}` },

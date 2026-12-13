@@ -1,12 +1,13 @@
 // The Staff panel's proposed staff, as the page says it (hud/shared/proposal.ts):
 // which hires the board still lacks, by `lore probe apply`'s rule; the line
-// under the proposal in each state; what a choice's toast says; and the
-// "Hired" line while no profile is hired. That the rule matches what apply
-// really adds is checked against applyProposal in proposals.test.ts.
+// under the proposal in each state; what a choice's toast says; the rows'
+// order and what a folded row says; and the "Hired" section while no profile
+// is hired. That the rule matches what apply really adds is checked against
+// applyProposal in proposals.test.ts.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { choiceToast, hiredNote, hires, hiresWithoutCards, PROFILE_CARD, proposalHint, settled } from '../shared/proposal.ts';
+import { CARD_STATE, CHOSEN_LABEL, choiceToast, hiredNote, hires, hiresWithoutCards, PROFILE_CARD, proposalHint, rowOrder, rowSummary, settled } from '../shared/proposal.ts';
 import type { Proposal, ProposalChoice } from '../shared/types.ts';
 
 const AT = '2026-12-11T10:00:00.000Z';
@@ -131,42 +132,71 @@ test('a long list of hires without cards is cut to four names', () => {
 
 // ── What a choice's toast says ──────────────────────────────────────
 
-test('the toast names the professional, the choice, and what happens next', () => {
+test('the toast names the professional, the choice in the words its button now says, and what happens next', () => {
   const p = proposal({ qa: 'hire', level: 'hire', 'game-ui': 'hire', 'game-a11y': 'rules' }, firstApply());
-  assert.equal(choiceToast(p, 'game-ui'), 'Game UI designer: hire. An agent adds its card when you ask it to apply the choices.');
-  assert.equal(choiceToast(p, 'level'), 'Level designer: hire. Its card is on the board.');
-  assert.equal(choiceToast(p, 'game-a11y'), 'Game accessibility: keep to my rules. No professional for it: your own rules cover this discipline.');
+  assert.equal(choiceToast(p, 'game-ui'), 'Game UI designer: hired. An agent adds its card when you ask it to apply the choices.');
+  assert.equal(choiceToast(p, 'level'), 'Level designer: hired. Its card is on the board.');
+  assert.equal(choiceToast(p, 'game-a11y'), 'Game accessibility: kept to your rules. No professional for it: your own rules cover this discipline.');
   const later = proposal({ qa: 'hire', level: 'later' }, firstApply());
   assert.equal(
     choiceToast(later, 'level'),
-    'Level designer: not now. Nothing is hired for it, and a later probe can offer it again. Its card stays on the board until you remove it. 2 still to choose.',
+    'Level designer: set aside. Nothing is hired for it, and a later probe can offer it again. Its card stays on the board until you remove it. 2 still to choose.',
   );
-  assert.equal(choiceToast(proposal({ qa: 'hire' }), 'qa'), 'Playtest QA: hire. An agent adds its card when you ask it to apply the choices. 3 still to choose.');
+  assert.equal(choiceToast(proposal({ qa: 'hire' }), 'qa'), 'Playtest QA: hired. An agent adds its card when you ask it to apply the choices. 3 still to choose.');
 });
 
-test('clicking the choice made already says it stands, and who recorded it', () => {
+test('keeping the choice made already (its button pressed again after Change) says it stands, and who recorded it', () => {
   const p = proposal({ qa: 'hire', level: 'rules', 'game-ui': 'later', 'game-a11y': 'hire' });
   p.choices['game-a11y'] = { choice: 'hire', by: 'hud', at: AT };
-  assert.equal(choiceToast(p, 'qa', true), 'Playtest QA: “Hire” is chosen already (recorded by claude-a). An agent adds its card when you ask it to apply the choices.');
-  assert.equal(choiceToast(p, 'game-a11y', true), 'Game accessibility: “Hire” is chosen already (chosen in the HUD). An agent adds its card when you ask it to apply the choices.');
-  assert.equal(choiceToast(p, 'level', true), 'Level designer: “Keep to my rules” is chosen already (recorded by claude-a). Choose another to change it.');
-  assert.equal(choiceToast(p, 'game-ui', true), 'Game UI designer: “Not now” is chosen already (recorded by claude-a). Choose another to change it.');
+  assert.equal(choiceToast(p, 'qa', true), 'Playtest QA: still hired (recorded by claude-a). An agent adds its card when you ask it to apply the choices.');
+  assert.equal(choiceToast(p, 'game-a11y', true), 'Game accessibility: still hired (chosen in the HUD). An agent adds its card when you ask it to apply the choices.');
+  assert.equal(choiceToast(p, 'level', true), 'Level designer: still kept to your rules (recorded by claude-a).');
+  assert.equal(choiceToast(p, 'game-ui', true), 'Game UI designer: still set aside (recorded by claude-a).');
 });
 
-// ── The Hired line while no profile is hired ────────────────────────
+// ── Rows: open while undecided, folded once decided ─────────────────
 
-test('"Nothing is hired" only while no proposal has a hire; otherwise the choices are recorded and what completes them', () => {
+test('the rows still to choose come first, then the decided ones, each group in the proposal’s order', () => {
+  const p = proposal({ qa: 'hire', 'game-ui': 'later' });
+  assert.deepEqual(rowOrder(p).map((x) => x.id), ['level', 'game-a11y', 'qa', 'game-ui']);
+  assert.deepEqual(rowOrder(proposal()).map((x) => x.id), ['qa', 'level', 'game-ui', 'game-a11y']);
+});
+
+test('a folded row says the choice as its button does, a hire’s card, and who chose it when', () => {
+  const p = proposal({ qa: 'hire', level: 'hire', 'game-ui': 'hire', 'game-a11y': 'rules' }, firstApply());
+  p.choices['game-ui'] = { choice: 'hire', by: 'hud', at: APPLIED };
+  assert.equal(rowSummary(proposal(), 'qa'), null, 'no choice, no fold');
+  assert.deepEqual(rowSummary(p, 'qa'), { choice: 'hire', label: 'Hired', card: 'board', when: '2026-12-11', who: 'recorded by claude-a' });
+  assert.deepEqual(rowSummary(p, 'game-ui', () => '12-11 11:00'), { choice: 'hire', label: 'Hired', card: 'waiting', when: '12-11 11:00', who: 'in the HUD' });
+  assert.deepEqual(rowSummary(p, 'game-a11y'), { choice: 'rules', label: 'Kept to your rules', when: '2026-12-11', who: 'recorded by claude-a' });
+  assert.equal(rowSummary(proposal({ level: 'later' }), 'level')?.label, 'Set aside');
+  assert.deepEqual(CHOSEN_LABEL, { hire: 'Hired', rules: 'Kept to your rules', later: 'Set aside' });
+  assert.deepEqual(CARD_STATE, { board: 'card on the board', waiting: 'waiting for its card' });
+});
+
+// ── The Hired section while no profile is hired ─────────────────────
+
+test('"Nothing is hired" only while no proposal has a hire; otherwise each hire by name with its card, and what puts them to work', () => {
   const none = { where: 'lore/profiles/project.json', exists: false };
   const empty = { where: 'lore/profiles/project.json', exists: true };
-  assert.equal(hiredNote(none), "Nothing is hired: lore/profiles/project.json doesn't exist yet, so this project's agents work under core rules alone.");
-  assert.equal(hiredNote(empty, null), "Nothing is hired: lore/profiles/project.json hires no profile, so this project's agents work under core rules alone.");
-  assert.equal(hiredNote(none, proposal({ qa: 'rules' })), hiredNote(none), 'no hire chosen');
+  assert.deepEqual(hiredNote(none), { lead: "Nothing is hired: lore/profiles/project.json doesn't exist yet, so this project's agents work under core rules alone.", hires: [] });
+  assert.deepEqual(hiredNote(empty, null), { lead: "Nothing is hired: lore/profiles/project.json hires no profile, so this project's agents work under core rules alone.", hires: [] });
+  assert.deepEqual(hiredNote(none, proposal({ qa: 'rules' })), hiredNote(none), 'no hire chosen');
 
-  const four = hiredNote(none, proposal({ qa: 'hire', level: 'hire', 'game-ui': 'hire', 'game-a11y': 'hire' }));
-  assert.doesNotMatch(four, /Nothing is hired/);
-  assert.equal(
-    four,
-    "Not hired yet. You chose 4 professionals to hire, and those choices are recorded under Proposed staff. Hiring completes when this repository's profile is drafted with them, reviewed, and you approve and activate it. Until then, this project's agents work under core rules alone.",
-  );
-  assert.match(hiredNote(none, proposal({ qa: 'hire' })), /^Not hired yet\. You chose one professional to hire, and that choice is recorded under Proposed staff\. Hiring completes when this repository's profile is drafted with it, reviewed/);
+  const four = hiredNote(none, proposal({ qa: 'hire', level: 'hire', 'game-ui': 'hire', 'game-a11y': 'hire' }, firstApply()));
+  assert.doesNotMatch(four.lead, /Nothing is hired|Not hired/, 'nothing contradicts the Hired buttons');
+  assert.deepEqual(four, {
+    lead: "You hired 4 professionals from the proposed staff. Your choices are recorded; they aren't at work yet:",
+    hires: [
+      { id: 'qa', title: 'Playtest QA', onBoard: true },
+      { id: 'level', title: 'Level designer', onBoard: true },
+      { id: 'game-ui', title: 'Game UI designer', onBoard: false },
+      { id: 'game-a11y', title: 'Game accessibility', onBoard: false },
+    ],
+    tail: "They go to work when this repository's profile is drafted with them, reviewed, and you approve and activate it. Until then, this project's agents work under core rules alone.",
+  });
+  const one = hiredNote(none, proposal({ qa: 'hire' }));
+  assert.equal(one.lead, "You hired one professional from the proposed staff. Your choice is recorded; it isn't at work yet:");
+  assert.deepEqual(one.hires, [{ id: 'qa', title: 'Playtest QA', onBoard: false }]);
+  assert.match(one.tail ?? '', /^It goes to work when this repository's profile is drafted with it, reviewed, and you approve and activate it./);
 });
