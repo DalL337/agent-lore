@@ -268,7 +268,7 @@ export function requestLines(dataDir: string, set: RepoUnits | null, cli: string
   const open = all.filter(OPEN);
   if (open.length) {
     const some = open.slice(0, 3).map((r) => `${askedFor(r)} (asked by ${r.by})`);
-    out.push(`Requests waiting in the owner HUD: ${open.length}: ${some.join(' · ')}${open.length > 3 ? ` · +${open.length - 3}` : ''}. The owner answers them there (\`lore hud --owner\` in their own terminal).`);
+    out.push(`Requests waiting in the owner HUD: ${open.length}: ${some.join(' · ')}${open.length > 3 ? ` · +${open.length - 3}` : ''}. The owner answers them there (\`${cli} hud --owner\` in their own terminal).`);
   }
   const fresh = all.filter((r) => !OPEN(r) && !r.reported);
   if (fresh.length) {
