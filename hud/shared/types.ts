@@ -222,10 +222,8 @@ export interface StaffActivation {
   requirements: DiffLine[];
   waivers: string[];
   roles: { key: string; professional: string }[];
-  /** What it lets go of: the owner types `loosen` for it, on its own. */
+  /** What it lets go of: the owner confirms it on its own, a second click naming them (the server requires `loosen: true`). */
   loosens: string[];
-  /** What the owner types, in order, and the question each answers. */
-  confirm: { word: string; question: string }[];
 }
 
 /** A profile whose signals this repository's files bear out, while nothing is hired: what the Staff panel offers to hire. */
@@ -266,12 +264,14 @@ export interface StaffView {
 /**
  * Where a proposal's hires have got to in lore/profiles/: this repository's
  * own profile, if one is drafted, and for each hired professional the unit
- * that carries it, if any, with whether a profile here staffs it.
+ * that carries it, if any, with whether a profile here staffs it, and
+ * `needs`: every unit its Approve covers (that profile, the professional at
+ * the version the profile names, and the bases it extends).
  */
 export interface HireUnits {
   /** The repository's own profile, drafted in lore/profiles/; `hired`: project.json hires it. */
   profile: (StaffUnit & { hired: boolean }) | null;
-  hires: Record<string, { unit?: StaffUnit; onProfile: boolean }>;
+  hires: Record<string, { unit?: StaffUnit; onProfile: boolean; needs?: StaffUnit[] }>;
 }
 
 /** An agent's request for an owner act, answered in the owner HUD (hud/server/profiles/requests.ts). */

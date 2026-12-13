@@ -9,7 +9,7 @@
 // gives the commands the owner runs at a terminal. Agents can read all of
 // it; none of it acts for them.
 
-import { CARD_STATE, CHOICE_LABEL, CHOSEN_LABEL, choiceToast, hiredNote, hireStage, hiringSummary, proposalHint, rowOrder, rowSummary, settled, unchosen, whoChose } from '../shared/proposal.ts';
+import { CARD_STATE, CHOICE_LABEL, CHOSEN_LABEL, choiceToast, hiredNote, hireStage, hiringSummary, proposalHint, rowActs, rowOrder, rowSummary, settled, unchosen, whoChose } from '../shared/proposal.ts';
 import type { HiredNote, HireStage, StageContext } from '../shared/proposal.ts';
 import type { DiffLine, Led, OwnerRequest, Proposal, ProposalChoice, ProposedProfessional, StaffActivation, StaffUnit, StaffUnitDetail, StaffView, UnitState } from '../shared/types.ts';
 import { toast } from './actions.ts';
@@ -206,15 +206,13 @@ function requirementChanges(lines: DiffLine[]): HTMLElement {
 // ── The panel ───────────────────────────────────────────────────────
 
 let rendered = '';
-/** What the owner has typed into the activation form, kept across renders. */
-const typed = new Map<string, string>();
 
-/** Render the panel; unchanged data leaves it as it is, so typing isn't lost to an unrelated update. */
+/** Render the panel; unchanged data leaves it as it is, so a row mid-act isn't swapped out by an unrelated update. */
 export function renderStaff(el: HTMLElement) {
   // A choice playing out (its button's new words, then the fold) holds the panel still; it renders when that's done.
   if (holding) return;
   const cards = Object.values(state.staff?.proposal?.applied?.cards ?? {}).map((id) => state.board?.cards.find((c) => c.id === id)?.column ?? '');
-  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError, [...reopened], state.meta?.cli, cards]);
+  const signature = JSON.stringify([state.staff, state.staffError, state.owner, state.pairError, [...reopened], state.meta?.cli, cards, confirming]);
   if (signature === rendered && el.childElementCount) return;
   rendered = signature;
   const v = state.staff;
@@ -346,44 +344,6 @@ function activationSection(v: StaffView): HTMLElement {
 function activationForm(plan: StaffActivation): HTMLElement {
   const paired = state.owner.paired;
   const result = h('div', { class: 'act-result' });
-  const inputs = plan.confirm.map((c) => {
-    const id = `${plan.key}:${c.word}`;
-    const input = h('input', {
-      class: 'mono',
-      value: typed.get(id) ?? '',
-      placeholder: `type ${c.word}`,
-      autocomplete: 'off',
-      spellcheck: 'false',
-      disabled: !paired,
-      'aria-label': `${c.question} Type ${c.word} to confirm.`,
-      oninput: () => {
-        typed.set(id, input.value);
-        sync();
-      },
-    });
-    return { c, input };
-  });
-  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Activate');
-  const sync = () => {
-    button.disabled = !paired || !inputs.every(({ c, input }) => input.value.trim() === c.word);
-  };
-  sync();
-  const submit = async () => {
-    button.toggleAttribute('data-busy', true);
-    try {
-      const out = await api.activate(plan.key, Object.fromEntries(inputs.map(({ c, input }) => [c.word, input.value])));
-      if (out.ok) {
-        for (const { c } of inputs) typed.delete(`${plan.key}:${c.word}`);
-        toast('Activated');
-      }
-      mount(result, h('pre', { class: `lines${out.ok ? '' : ' lines-error'}` }, say(out.lines.join('\n'))));
-      await loadStaff();
-    } catch (err) {
-      mount(result, h('div', { class: 'banner banner-error' }, message(err)));
-      await loadOwner();
-    }
-    button.removeAttribute('data-busy');
-  };
   const n = plan.roles.length;
   return section(
     'Ready to activate',
@@ -400,21 +360,63 @@ function activationForm(plan: StaffActivation): HTMLElement {
     h('h4', null, 'Roles'),
     h('ul', { class: 'plain' }, plan.roles.map((r) => h('li', null, h('span', { class: 'mono' }, r.key), ` · ${r.professional}`))),
     h(
-      'form',
-      {
-        class: 'confirm',
-        onsubmit: (e: Event) => {
-          e.preventDefault();
-          if (!button.disabled) void submit();
-        },
-      },
-      inputs.map(({ c, input }) =>
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, c.question, ' ', h('span', { class: 'muted' }, `Type "${c.word}" to confirm.`)), input),
-      ),
-      h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command('lore profile activate')),
+      'div',
+      { class: 'editor-actions' },
+      activateButtons(plan.key, plan.loosens, { paired, result, label: 'Activate', done: () => 'Activated' }),
+      paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'),
+      paired ? null : command('lore profile activate'),
     ),
     result,
   );
+}
+
+/** The activation whose loosening the owner is being asked to confirm, by its plan key: the second click shows instead of Activate. */
+let confirming: string | null = null;
+
+/** "this lets go of N requirements: a, b", for the confirming click. */
+const lettingGo = (loosens: string[]) => `this removes or weakens ${loosens.length} requirement${loosens.length === 1 ? '' : 's'}: ${loosens.join(', ')}`;
+
+/**
+ * Activate in one click (the plan the page showed, by its key). When the plan
+ * lets go of requirements, the first click asks for a second, separate one
+ * that names them, and only that one sends `loosen`. Shared by the
+ * Activation section and each hire's row.
+ */
+function activateButtons(key: string, loosens: string[], o: { paired: boolean; result?: HTMLElement; label: string; done: () => string; after?: () => void }): HTMLElement[] {
+  const run = async (button: HTMLButtonElement, loosen: boolean) => {
+    button.toggleAttribute('data-busy', true);
+    button.disabled = true;
+    try {
+      const out = await api.activate(key, loosen);
+      confirming = null;
+      if (out.ok) toast(o.done());
+      else toast(say(out.lines.join(' ')), 'error');
+      if (o.result) mount(o.result, h('pre', { class: `lines${out.ok ? '' : ' lines-error'}` }, say(out.lines.join('\n'))));
+      await loadStaff();
+      renderNow();
+      o.after?.();
+    } catch (err) {
+      confirming = null;
+      toast(message(err), 'error');
+      if (o.result) mount(o.result, h('div', { class: 'banner banner-error' }, message(err)));
+      await loadOwner();
+      renderNow();
+    }
+  };
+  if (confirming === key && loosens.length) {
+    const confirm = h('button', { type: 'button', class: 'pill pill-primary pill-act pill-loosen', disabled: !o.paired, onclick: () => void run(confirm, true) }, `Confirm: ${lettingGo(loosens)}`);
+    const cancel = h('button', { type: 'button', class: 'pill pill-quiet pill-act', onclick: () => ((confirming = null), renderNow()) }, 'Cancel');
+    return [confirm, cancel];
+  }
+  const button = h('button', { type: 'button', class: 'pill pill-primary pill-act', disabled: !o.paired }, o.label);
+  button.onclick = () => {
+    if (loosens.length) {
+      confirming = key;
+      renderNow();
+      document.querySelector<HTMLButtonElement>('.pill-loosen')?.focus();
+    } else void run(button, false);
+  };
+  return [button];
 }
 
 // ── Requests (agents asking for an owner act) ───────────────────────
@@ -515,6 +517,8 @@ let holding = false;
 const BEAT_MS = 450;
 const FOLD_MS = 280;
 const OPEN_MS = 320;
+/** About the height of a folded hire, which carries Approve and Activate under its line. */
+const FOLDED_HIRE = 112;
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const rowEl = (id: string) => document.querySelector<HTMLElement>(`.proposal-row[data-id="${CSS.escape(id)}"]`);
@@ -538,12 +542,12 @@ function pressed(row: HTMLElement, button: HTMLButtonElement, choice: ProposalCh
 }
 
 /** Fold a row toward one line; skipped when the owner asked for less motion. */
-async function fold(row: HTMLElement) {
+async function fold(row: HTMLElement, to = 62) {
   if (still()) return;
   const from = row.getBoundingClientRect().height;
   row.style.overflow = 'hidden';
   await row
-    .animate([{ height: `${from}px`, opacity: 1 }, { height: '62px', opacity: 0.5 }], { duration: FOLD_MS, easing: 'ease-in-out' })
+    .animate([{ height: `${from}px`, opacity: 1 }, { height: `${to}px`, opacity: 0.5 }], { duration: FOLD_MS, easing: 'ease-in-out' })
     .finished.catch(() => {});
 }
 
@@ -581,7 +585,7 @@ async function choose(id: string, choice: ProposalChoice, row: HTMLElement, butt
     if (hadFocus) rowEl(id)?.querySelector<HTMLElement>('.choices .pill[aria-pressed="true"], .choices .pill, .fold-change')?.focus();
     return;
   }
-  await fold(row);
+  await fold(row, choice === 'hire' ? FOLDED_HIRE : 62);
   reopened.delete(id);
   holding = false;
   await loadStaff();
@@ -598,7 +602,7 @@ async function choose(id: string, choice: ProposalChoice, row: HTMLElement, butt
 async function keep(p: Proposal, id: string, row: HTMLElement) {
   const hadFocus = row.contains(document.activeElement);
   holding = true;
-  await fold(row);
+  await fold(row, p.choices[id]?.choice === 'hire' ? FOLDED_HIRE : 62);
   reopened.delete(id);
   holding = false;
   renderNow();
@@ -634,14 +638,17 @@ function hiringLine(p: Proposal, v: StaffView): HTMLElement | null {
   const s = hiringSummary(p, { ...stageContext(v), activation: v.activation.state, ready });
   if (!s) return null;
   const mono = (c: string) => h('span', { class: 'mono' }, say(c));
+  // In the owner HUD's paired tab, the owner's step is on the rows, not a command away.
+  const here = state.owner.paired;
+  const mine = (text: string) => (here ? text.replace(/, in the owner HUD$/, text.startsWith('you approve') ? ': on a hire’s row, or under Units' : ': on a hire’s row, or under Activation') : text);
   return h(
     'p',
     { class: 'hire-summary small', 'data-tone': s.tone },
     h('strong', null, `${s.hired} hired · ${s.active} active`),
-    ` · next: ${s.next}`,
-    s.command ? (s.tone === 'you' ? [' (open it with ', mono(s.command), ')'] : [': it runs ', mono(s.command)]) : null,
+    ` · next: ${s.tone === 'you' ? mine(s.next) : s.next}`,
+    s.command && !(here && s.tone === 'you') ? (s.tone === 'you' ? [' (open it with ', mono(s.command), ')'] : [': it runs ', mono(s.command)]) : null,
     '.',
-    s.also ? [' Open to you now: ', s.also.text, ' (open it with ', mono(s.also.command), ').'] : null,
+    s.also ? [' Open to you now: ', mine(s.also.text), here ? '.' : [' (open it with ', mono(s.also.command), ').']] : null,
   );
 }
 
@@ -664,6 +671,52 @@ function foldedRow(p: Proposal, x: ProposedProfessional, v: StaffView): HTMLElem
       h('button', { type: 'button', class: 'pill pill-quiet fold-change', 'aria-expanded': 'false', 'aria-label': `Change your choice for ${x.title}`, onclick: () => (holding ? undefined : reopen(x.id)) }, 'Change'),
       h('span', { class: 'chosen-by small' }, `${s.when} · ${s.who}`),
     ),
+    s.choice === 'hire' ? hireActs(p, x, v) : null,
+  );
+}
+
+/**
+ * Approve, then Activate, on a hire's row: one click each in the owner HUD's
+ * paired tab, greyed with the reason beside it until it can be pressed
+ * (shared/proposal.ts rowActs). Approve covers every unit the hire needs.
+ */
+function hireActs(p: Proposal, x: ProposedProfessional, v: StaffView): HTMLElement | null {
+  const acts = rowActs(p, x.id, { ...stageContext(v), activation: v.activation, owner: state.owner });
+  if (!acts || acts.active) return null;
+  const why = (part: string, text?: string) => (text ? h('span', { class: 'act-why small', id: `why-${part}-${x.id}` }, text) : null);
+  const described = (part: string, text?: string) => (text ? { 'aria-describedby': `why-${part}-${x.id}` } : {});
+  const a = acts.approve;
+  const approveButton = h(
+    'button',
+    { type: 'button', class: `pill pill-act${a.enabled ? ' pill-primary' : ''}`, 'data-act': 'approve', disabled: !a.enabled, ...described('approve', a.reason) },
+    a.done ? [h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), 'Approved'] : a.units.length > 1 ? `Approve ${a.units.length} units` : 'Approve',
+  );
+  approveButton.onclick = async () => {
+    approveButton.toggleAttribute('data-busy', true);
+    approveButton.disabled = true;
+    try {
+      const out = await api.approve(a.units);
+      if (out.ok) toast(`${x.title}: approved ${(out.approved ?? []).join(', ') || 'already'}.${acts.activate.key || v.activation.state === 'ready' ? ' Activate is next.' : ''}`);
+      else toast(say(out.lines.join(' ')), 'error');
+      await loadStaff();
+      renderNow();
+      rowEl(x.id)?.querySelector<HTMLButtonElement>('[data-act=activate]:not([disabled])')?.focus();
+    } catch (err) {
+      toast(message(err), 'error');
+      await loadOwner();
+      renderNow();
+    }
+  };
+  const t = acts.activate;
+  const activate = t.key
+    ? activateButtons(t.key, t.loosens, { paired: t.enabled, label: 'Activate', done: () => `Activated: ${x.title} is at work.` })
+    : [h('button', { type: 'button', class: 'pill pill-act', 'data-act': 'activate', disabled: true, ...described('activate', t.reason) }, 'Activate')];
+  for (const b of activate) if (!b.dataset.act) b.dataset.act = b.classList.contains('pill-loosen') ? 'confirm' : b.textContent === 'Cancel' ? 'cancel' : 'activate';
+  return h(
+    'div',
+    { class: 'row-acts', role: 'group', 'aria-label': `Approve and activate ${x.title}` },
+    h('span', { class: 'row-act' }, approveButton, why('approve', a.reason)),
+    h('span', { class: 'row-act' }, ...activate, why('activate', t.key && t.enabled ? undefined : t.reason)),
   );
 }
 
@@ -756,77 +809,39 @@ function units(v: StaffView): HTMLElement | null {
 
 /**
  * Every unit ready for approval on one form (docs/plans/chat-and-probe.md,
- * part 5): each keeps its own typed id (D1), and one button approves the
- * ones filled in, one act each, as the unit page does.
+ * part 5): each with Open to read it first, and one click approves them all
+ * at the digests shown, or none if one changed.
  */
 function approveSeveral(ready: StaffUnit[]): HTMLElement {
   const paired = state.owner.paired;
   const result = h('div', { class: 'act-result' });
-  const key = (u: StaffUnit) => `approve:${u.ref}:${u.digest}`;
-  const rows = ready.map((u) => {
-    const input = h('input', {
-      class: 'mono',
-      value: typed.get(key(u)) ?? '',
-      placeholder: `type ${u.id}`,
-      autocomplete: 'off',
-      spellcheck: 'false',
-      disabled: !paired,
-      'aria-label': `Type ${u.id} to approve ${u.ref}`,
-      oninput: () => {
-        typed.set(key(u), input.value);
-        sync();
-      },
-    });
-    return { u, input };
-  });
-  const filled = () => rows.filter(({ input }) => input.value.trim() !== '');
-  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Approve');
-  const sync = () => {
-    const chosen = filled();
-    for (const { u, input } of rows) input.setAttribute('aria-invalid', String(input.value.trim() !== '' && input.value.trim() !== u.id));
-    // A wrong id anywhere holds the button: it approves exactly what was typed, or nothing.
-    button.disabled = !paired || !chosen.length || chosen.some(({ u, input }) => input.value.trim() !== u.id);
-    button.textContent = chosen.length > 1 ? `Approve ${chosen.length}` : 'Approve';
-  };
-  sync();
-  const submit = async () => {
+  const button = h('button', { type: 'button', class: 'pill pill-primary pill-act', disabled: !paired }, `Approve all ${ready.length}`);
+  button.onclick = async () => {
     button.toggleAttribute('data-busy', true);
-    const failed: string[] = [];
-    let approved = 0;
+    button.disabled = true;
     try {
-      for (const { u, input } of filled()) {
-        const out = await api.approve(u.ref, u.digest, input.value);
-        if (out.ok) {
-          approved++;
-          typed.delete(key(u));
-        } else failed.push(`${u.ref}:`, ...out.lines.map((l) => `  ${l}`));
-      }
+      const out = await api.approve(ready.map((u) => ({ ref: u.ref, digest: u.digest })));
+      const n = out.approved?.length ?? 0;
+      if (out.ok) toast(`Approved ${n === 1 ? 'one unit' : `${n} units`}`);
+      else mount(result, h('pre', { class: 'lines lines-error' }, say(out.lines.join('\n'))));
+      await loadStaff();
+      if (out.ok) renderNow();
     } catch (err) {
-      failed.push(message(err));
+      mount(result, h('div', { class: 'banner banner-error' }, message(err)));
       await loadOwner();
     }
-    if (approved) toast(`Approved ${approved === 1 ? 'one unit' : `${approved} units`}`);
-    if (failed.length) mount(result, h('pre', { class: 'lines lines-error' }, say(failed.join('\n'))));
     button.removeAttribute('data-busy');
-    // Each approval is its own act; what's left to approve renders from the new state.
-    if (approved) await loadStaff();
+    button.disabled = !state.owner.paired;
   };
   return h(
-    'form',
-    {
-      class: 'confirm approve approve-several',
-      onsubmit: (e: Event) => {
-        e.preventDefault();
-        if (!button.disabled) void submit();
-      },
-    },
-    h('p', null, `${ready.length} units are ready for your approval. Open each to read what it asks of the agents, then type its id to approve it; leave one empty to decide later.`),
-    rows.map(({ u, input }) =>
+    'div',
+    { class: 'confirm approve approve-several' },
+    h('p', null, `${ready.length} units are ready for your approval. Open each to read what it asks of the agents; Approve all approves them at the digests shown here.`),
+    ready.map((u) =>
       h(
         'div',
         { class: 'approve-row' },
         h('span', { class: 'field-label' }, h('span', { class: 'mono' }, u.ref), ' ', h('span', { class: 'muted' }, `${u.short}${u.fromCatalog ? " · LORE's catalog, unchanged" : ''}`)),
-        input,
         h('button', { type: 'button', class: 'pill', onclick: () => openUnit(u.ref) }, 'Open'),
       ),
     ),
@@ -974,20 +989,11 @@ function approval(d: StaffUnitDetail, body: HTMLElement, current: () => boolean)
   if (!d.approvable) return d.why ? h('p', { class: 'hint hint-amber' }, say(d.why.replace(/^it /, 'It '))) : null;
   const paired = state.owner.paired;
   const result = h('div', { class: 'act-result' });
-  const input = h('input', {
-    class: 'mono',
-    placeholder: `type ${d.id}`,
-    autocomplete: 'off',
-    spellcheck: 'false',
-    disabled: !paired,
-    'aria-label': `Type ${d.id} to approve it`,
-    oninput: () => (button.disabled = input.value.trim() !== d.id),
-  });
-  const button = h('button', { type: 'submit', class: 'pill pill-primary', disabled: true }, 'Approve');
+  const button = h('button', { type: 'submit', class: 'pill pill-primary pill-act', disabled: !paired }, `Approve ${d.ref}`);
   const submit = async () => {
     button.toggleAttribute('data-busy', true);
     try {
-      const out = await api.approve(d.ref, d.digest, input.value);
+      const out = await api.approve([{ ref: d.ref, digest: d.digest }]);
       if (out.ok) {
         toast(`Approved ${d.ref}`);
         await loadStaff();
@@ -1010,8 +1016,7 @@ function approval(d: StaffUnitDetail, body: HTMLElement, current: () => boolean)
         if (!button.disabled) void submit();
       },
     },
-    h('p', null, `Ready for your approval${d.fromCatalog ? '' : ', after its review'}. Read what it asks of the agents below, then:`),
-    h('label', { class: 'field' }, h('span', { class: 'field-label' }, `Approve ${d.ref} at ${d.short}? `, h('span', { class: 'muted' }, `Type "${d.id}" to approve it.`)), input),
+    h('p', null, `Ready for your approval${d.fromCatalog ? '' : ', after its review'}, at ${d.short}. Read what it asks of the agents below, then:`),
     h('div', { class: 'editor-actions' }, button, paired ? null : h('span', { class: 'muted small' }, 'Or at your terminal:'), paired ? null : command(`lore profile approve ${d.ref}`)),
     result,
   );

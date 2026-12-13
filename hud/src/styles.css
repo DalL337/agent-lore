@@ -2352,3 +2352,37 @@ ul.plain {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Approve, then Activate, under a hire's line: one click each, greyed with the reason beside it until it can be pressed. */
+.row-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.row-act {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.pill-act {
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.act-why {
+  color: var(--text-dim);
+}
+
+.pill-loosen {
+  border-color: var(--led-amber);
+}

@@ -321,7 +321,8 @@ ledger that shows edits.
 - **Approve and activate: yours alone.** You approve each unit at its
   digest, then activate the staff, which writes `lore/profiles/lock.json`.
   Agents can't do either: LORE asks you to type a confirmation at a real
-  terminal, and agents' shells have none. Run `lore profile approve` and
+  terminal, and agents' shells have none; the owner HUD's paired tab
+  takes one click instead. Run `lore profile approve` and
   `lore profile activate` in your terminal, or use the
   [owner HUD](#the-owner-hud). A unit written or adapted in your
   repository needs an independent review first, by another agent session
@@ -354,11 +355,13 @@ lore hud --owner
 ```
 
 It takes over from the background HUD and opens a browser tab through a
-one-time link. That tab can approve and activate, with the same words the
-terminal asks you to type, until you press Ctrl+C. When several units
-wait, one form lists them all: type each one's id, and one button
-approves the ones you filled in. Enter opens a new tab and ends the old
-one's session. Every other HUD, including one an agent starts, shows the
+one-time link. That tab can approve and activate until you press Ctrl+C,
+one click each: on each hired professional's row in the Staff panel,
+Approve covers every unit it needs, then Activate. Each button stays
+greyed, with the reason beside it, until it can be pressed. An activation
+that removes or weakens requirements asks for a second click that names
+them. When several units wait, Approve all approves them at the digests
+shown. Enter opens a new tab and ends the old one's session. Every other HUD, including one an agent starts, shows the
 same pages and can't act. The board works the same in both.
 
 If you'd rather not type it, `lore init` and `lore update` offer a

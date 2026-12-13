@@ -127,8 +127,8 @@ JSON over loopback; POST bodies must be `application/json`.
 | `GET /api/tasks?card=` | the tasks linked to a card |
 | `GET /api/owner` | `{ desk, paired }`: is this the owner HUD, and is this tab the one it paired |
 | `POST /api/owner/pair` `{ pass }` | owner HUD only: trade the one-time pass for this tab's session |
-| `POST /api/staff/approve` `{ ref, digest, typed }` | owner HUD's paired tab only: approve one unit at the digest shown, its id typed |
-| `POST /api/staff/activate` `{ key, answers }` | owner HUD's paired tab only: activate the plan shown (`key`), with `activate` (and `loosen`) typed |
+| `POST /api/staff/approve` `{ units: [{ ref, digest }] }` | owner HUD's paired tab only: approve units at the digests shown, in one click, all or none (`{ ref, digest }` for one) |
+| `POST /api/staff/activate` `{ key, loosen }` | owner HUD's paired tab only: activate the plan shown (`key`) in one click; a plan that loosens needs `loosen: true`, the owner's second click |
 | `GET /api/events` | Server-Sent Events: `board`, `journals`, `staff`, `tasks` when files change on disk |
 
 Every board change re-reads the file first and writes atomically, so an

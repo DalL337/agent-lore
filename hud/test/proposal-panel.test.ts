@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CARD_STATE, CHOSEN_LABEL, choiceToast, hiredNote, hires, hireStage, hiresWithoutCards, hiringSummary, PROFILE_CARD, proposalHint, rowOrder, rowSummary, settled } from '../shared/proposal.ts';
+import { CARD_STATE, CHOSEN_LABEL, choiceToast, hiredNote, hires, hireStage, hiresWithoutCards, hiringSummary, PROFILE_CARD, proposalHint, rowActs, rowOrder, rowSummary, settled } from '../shared/proposal.ts';
 import type { HireUnits, Proposal, ProposalChoice, StaffUnit } from '../shared/types.ts';
 
 const AT = '2026-12-11T10:00:00.000Z';
@@ -287,7 +287,7 @@ test("a card's column says how far the agent's work has got, and a card done wit
   assert.equal(hireStage(p, 'a11y', { units: null, board: null })!.stage, 'draft', 'without the board, the card reads as waiting on it');
 });
 
-test('once applied, the next step walks the pipeline: draft the profile, draft the professionals, hire the profile, review, approve, activate', () => {
+test('once applied, the next step walks the pipeline: draft the profile, draft the professionals, review, hire the profile, approve, activate', () => {
   const p = eoh();
   p.applied!.hired = p.professionals.map((x) => x.id).sort();
   for (const x of p.professionals) if (x.from !== 'catalog' && !p.applied!.cards[x.id]) p.applied!.cards[x.id] = `c-${x.id}`;
@@ -295,8 +295,14 @@ test('once applied, the next step walks the pipeline: draft the profile, draft t
   const next = (units: HireUnits, activation?: 'none' | 'current' | 'blocked' | 'ready') => hiringSummary(p, { units, board: b, activation })!;
   const profile = (state: StaffUnit['state'], hired: boolean, why?: string) => ({ ...unit('eoh@1.0.0', state, { kind: 'profile', ...(why ? { why } : {}) }), hired });
   const own = (x: (typeof p.professionals)[number]) => (x.from === 'base' ? `${x.ref!.split('@')[0]}/${x.id}@1.0.0` : `${x.id}@1.0.0`);
-  const all = (state: StaffUnit['state'], why?: string): HireUnits['hires'] =>
-    Object.fromEntries(p.professionals.map((x) => [x.id, { unit: x.from === 'catalog' ? unit(x.ref!, state === 'waiting' ? 'ready' : state, { origin: 'catalog', fromCatalog: true }) : unit(own(x), state, why ? { why } : {}), onProfile: true }]));
+  // Each hire on the profile's staff: its Approve covers the profile and itself.
+  const all = (state: StaffUnit['state'], why?: string, prof?: StaffUnit): HireUnits['hires'] =>
+    Object.fromEntries(
+      p.professionals.map((x) => {
+        const u = x.from === 'catalog' ? unit(x.ref!, state === 'waiting' ? 'ready' : state, { origin: 'catalog', fromCatalog: true }) : unit(own(x), state, why ? { why } : {});
+        return [x.id, { unit: u, onProfile: true, needs: [...(prof ? [prof] : []), u] }];
+      }),
+    );
 
   assert.equal(next({ profile: null, hires: {} }).next, "an agent drafts this repository's profile (ask your agent)");
   const someDrafted = { ...all('waiting', REVIEW) };
@@ -305,16 +311,19 @@ test('once applied, the next step walks the pipeline: draft the profile, draft t
   assert.equal(next({ profile: profile('waiting', false, REVIEW), hires: someDrafted }).next, "an agent drafts 2 professionals and puts them on the profile's staff (ask your agent)");
   assert.equal(hireStage(p, 'qa', { units: { profile: profile('waiting', false, REVIEW), hires: someDrafted }, board: b })!.label, "waiting for an agent to add it to this repository's profile");
 
-  const hire = next({ profile: profile('waiting', false, REVIEW), hires: all('waiting', REVIEW) });
-  assert.deepEqual([hire.next, hire.command], ["an agent hires this repository's profile (ask your agent)", 'lore profile hire eoh']);
-  assert.deepEqual(hire.also, { text: 'you approve 2 units, in the owner HUD', command: 'lore hud --owner' }, 'the catalog hires are approvable while the agents work');
+  const drafted = profile('waiting', false, REVIEW);
+  const review = next({ profile: drafted, hires: all('waiting', REVIEW, drafted) });
+  assert.deepEqual([review.next, review.tone], ['an independent review of 10 drafts: another agent session, or you (ask your agent)', 'agent'], 'nine drafts and the profile');
+  assert.deepEqual(review.also, { text: 'you approve 2 units, in the owner HUD', command: 'lore hud --owner' }, 'the catalog hires are approvable while the agents work');
 
-  const review = next({ profile: profile('waiting', true, REVIEW), hires: all('waiting', REVIEW) });
-  assert.deepEqual([review.next, review.tone], ['an independent review of 10 drafts: another agent session, or you (ask your agent)', 'agent']);
+  const reviewed = profile('ready', false);
+  const hire = next({ profile: reviewed, hires: all('ready', undefined, reviewed) });
+  assert.deepEqual([hire.next, hire.command], ["an agent hires this repository's profile (ask your agent)", 'lore profile hire eoh']);
+  assert.equal(hire.also?.text, 'you approve 12 units, in the owner HUD', 'approving needs no hired profile: each hire’s row approves');
   assert.equal(hireStage(p, 'ui', { units: { profile: null, hires: all('waiting', REVIEW) }, board: b })!.label, 'drafted · waiting for an independent review');
   assert.equal(hireStage(p, 'ui', { units: { profile: null, hires: all('waiting', 'its last review (codex, 2026-12-13) asked for changes') }, board: b })!.label, 'drafted · its review asked for changes');
 
-  const approve = next({ profile: profile('ready', true), hires: all('ready') });
+  const approve = next({ profile: profile('ready', true), hires: all('ready', undefined, profile('ready', true)) });
   assert.deepEqual([approve.next, approve.tone, approve.command, approve.also], ['you approve 12 units, in the owner HUD', 'you', 'lore hud --owner', undefined]);
   assert.equal(hireStage(p, 'ui', { units: { profile: null, hires: all('ready') }, board: b })!.label, 'drafted and reviewed · ready for your approval');
   assert.equal(hireStage(p, 'qa', { units: { profile: null, hires: all('ready') }, board: b })!.label, 'ready for your approval', 'a catalog unit needs no review');
@@ -332,8 +341,9 @@ test("a draft that isn't on the profile's staff yet says so", () => {
   assert.deepEqual(hireStage(p, 'ui', { units, board: board() }), {
     stage: 'ready',
     label: "drafted and reviewed · ready for your approval · not on this repository's profile yet",
-    tone: 'you',
+    tone: 'agent',
   });
+  assert.equal(rowActs(p, 'ui', { units, board: board(), owner: { desk: true, paired: true } })!.approve.reason, "waiting for an agent to put it on the profile's staff");
 });
 
 test("the owner's live state: a catalog profile hired with approvals waiting, five hires without a card", () => {
@@ -354,16 +364,61 @@ test("the owner's live state: a catalog profile hired with approvals waiting, fi
   assert.equal(hireStage(p, 'qa', { units, board: board() })!.stage, 'profile', 'qa isn’t on game@1.0.0’s staff: it waits for the repository’s profile');
 });
 
-test("a unit no hired profile staffs is never offered for approval: the owner HUD has no Approve for it yet", () => {
+test("a hire's row: Approve covers every unit it needs, even before its profile is hired; Activate says what comes first", () => {
   const p = eoh();
-  const units: HireUnits = { profile: { ...unit('eoh@1.0.0', 'ready', { kind: 'profile' }), hired: false }, hires: { ui: { unit: unit('designer/ui@1.0.0', 'ready'), onProfile: true } } };
-  assert.deepEqual(hireStage(p, 'ui', { units, board: board(), listed: [] }), {
-    stage: 'ready',
-    label: "drafted and reviewed · you approve it once this repository's profile is hired",
-    tone: 'agent',
-  });
-  assert.equal(hireStage(p, 'ui', { units, board: board(), listed: ['designer/ui@1.0.0'] })!.label, 'drafted and reviewed · ready for your approval');
-  const s = hiringSummary(p, { units, board: board(), listed: [] })!;
-  assert.equal(s.also, undefined, 'nothing to approve where the owner can reach it');
-  assert.equal(hiringSummary(p, { units, board: board(), listed: ['designer/ui@1.0.0', 'eoh@1.0.0'] })!.also?.text, 'you approve 2 units, in the owner HUD');
+  const owner = { desk: true, paired: true };
+  const none = { state: 'none' as const, lines: [], matches: [] };
+  const prof = unit('eoh@1.0.0', 'ready', { kind: 'profile' });
+  const ui = unit('designer/ui@1.0.0', 'ready');
+  const base = unit('designer@1.0.0', 'approved', { origin: 'catalog', fromCatalog: true });
+  let units: HireUnits = { profile: { ...prof, hired: false }, hires: { ui: { unit: ui, onProfile: true, needs: [prof, ui, base] } } };
+  assert.deepEqual(hireStage(p, 'ui', { units, board: board(), listed: [] }), { stage: 'ready', label: 'drafted and reviewed · ready for your approval', tone: 'you' });
+  let acts = rowActs(p, 'ui', { units, board: board(), listed: [], activation: none, owner })!;
+  assert.deepEqual(acts.approve, { enabled: true, done: false, units: [{ ref: 'eoh@1.0.0', digest: 'sha256:0' }, { ref: 'designer/ui@1.0.0', digest: 'sha256:0' }] }, 'the base already approved is left out');
+  assert.deepEqual(acts.activate, { enabled: false, reason: 'approve first', loosens: [] });
+  assert.equal(hiringSummary(p, { units, board: board(), listed: [] })!.also?.text, 'you approve 2 units, in the owner HUD');
+
+  // Approved; project.json doesn't hire the profile yet.
+  const approved = (u: StaffUnit) => ({ ...u, state: 'approved' as const });
+  units = { profile: { ...approved(prof), hired: false }, hires: { ui: { unit: approved(ui), onProfile: true, needs: [approved(prof), approved(ui), base] } } };
+  acts = rowActs(p, 'ui', { units, board: board(), listed: [], activation: none, owner })!;
+  assert.deepEqual([acts.approve.enabled, acts.approve.done], [false, true]);
+  assert.deepEqual(acts.activate, { enabled: false, reason: "an agent hires this repository's profile first", loosens: [] });
+
+  // Hired; another hire's unit still waits for approval.
+  const listed = ['eoh@1.0.0', 'designer/ui@1.0.0', 'designer@1.0.0', 'narrative@1.0.0'];
+  acts = rowActs(p, 'ui', { units, board: board(), listed, activation: { state: 'blocked', lines: [], waiting: { unapproved: ['narrative@1.0.0'], suspended: [] } }, owner })!;
+  assert.deepEqual(acts.activate, { enabled: false, reason: '1 more unit waits for your approval (narrative@1.0.0)', loosens: [] });
+
+  // Ready to activate: the plan's key, and what it lets go of for the second click.
+  const plan = { key: 'sha256:plan', hired: ['eoh@1.0.0'], replacing: null, units: [], requirements: [], waivers: [], roles: [], loosens: ['old:rule'] };
+  acts = rowActs(p, 'ui', { units, board: board(), listed, activation: { state: 'ready', plan }, owner })!;
+  assert.deepEqual(acts.activate, { enabled: true, key: 'sha256:plan', loosens: ['old:rule'] });
+  assert.deepEqual(rowActs(p, 'ui', { units, board: board(), listed, activation: { state: 'ready', plan }, owner: { desk: true, paired: false } })!.activate.reason, "in the owner HUD's paired tab");
+  assert.deepEqual(rowActs(p, 'ui', { units, board: board(), listed, activation: { state: 'ready', plan } })!.activate.reason, 'in the owner HUD', 'a background HUD, or no owner known: never pressable');
+
+  // Active: the row says so and offers nothing.
+  const active = (u: StaffUnit) => ({ ...u, state: 'active' as const });
+  units = { profile: { ...active(prof), hired: true }, hires: { ui: { unit: active(ui), onProfile: true, needs: [active(prof), active(ui), active(base)] } } };
+  assert.equal(rowActs(p, 'ui', { units, board: board(), listed, activation: { state: 'current', lines: [] }, owner })!.active, true);
 });
+
+test("a hire's Approve is greyed with the reason its stage gives, and a unit that holds it is named", () => {
+  const p = eoh();
+  const owner = { desk: true, paired: true };
+  const ctx = { units: { profile: null, hires: {} }, board: board({ 'c-ui': 'doing' }), owner };
+  const why = (id: string, c: Parameters<typeof rowActs>[2] = ctx) => rowActs(p, id, c)!.approve.reason;
+  assert.equal(why('perf'), 'waiting for an agent to apply the choices');
+  assert.equal(why('narrative'), 'waiting for an agent to draft it');
+  assert.equal(why('ui'), 'waiting for an agent to draft it', 'an agent is drafting it: still nothing to approve');
+  assert.equal(why('qa'), "waiting for an agent to draft this repository's profile");
+  const qaUnit = { units: { profile: null, hires: { qa: { unit: unit('qa@1.0.0', 'ready', { origin: 'catalog', fromCatalog: true }), onProfile: false } } }, board: board(), owner };
+  assert.equal(why('qa', qaUnit), "waiting for an agent to draft this repository's profile", 'a catalog hire waits for the profile, not for a draft of its own');
+  assert.equal(rowActs(p, 'later-nobody', ctx), null);
+  const prof = unit('eoh@1.0.0', 'waiting', { kind: 'profile', why: REVIEW });
+  const narrative = unit('narrative@1.0.0', 'ready');
+  const held = { units: { profile: { ...prof, hired: false }, hires: { narrative: { unit: narrative, onProfile: true, needs: [prof, narrative] } } }, board: board(), owner };
+  assert.equal(why('narrative', held), 'eoh@1.0.0 waits for an independent review');
+  assert.equal(rowActs(p, 'narrative', held)!.activate.reason, 'approve first');
+});
+

@@ -67,6 +67,9 @@ await writeFile(path.join(demo, '.lore', 'lore.mjs'), '// the launcher lore init
 const CLI = 'node .lore/lore.mjs';
 const profile = await mkdtemp(path.join(tmpdir(), 'lore-e2e-profile-'));
 const hud = await startHud({ repo: demo, port: 0, version: 'e2e' });
+/** The owner HUD the last part starts, and its repository. */
+let ownerHud = null;
+const ownerDemo = await mkdtemp(path.join(tmpdir(), 'lore-e2e-owner-'));
 
 const chrome = spawn(
   browser,
@@ -404,6 +407,77 @@ try {
   await until(`!!document.querySelector('.drawer.open .banner-error')`, 'pairing refused');
   const pairing = await js(`({ url: location.search, says: document.querySelector('.drawer .banner-error').textContent })`);
   check('A pairing link leaves the address; a background HUD refuses it, naming the owner HUD the way this install runs LORE', !pairing.url.includes('pair=') && pairing.says.includes(`${CLI} hud --owner`), JSON.stringify(pairing));
+
+  // The owner HUD: Hire, then Approve, then Activate, each one click on the hire's row; nothing to type.
+  // project.json hires LORE's game profile; the proposal offers two of its professionals, neither chosen yet.
+  await cp(path.join(root, 'hud/fixtures/demo'), ownerDemo, { recursive: true });
+  await mkdir(path.join(ownerDemo, 'lore', 'profiles'), { recursive: true });
+  await writeFile(path.join(ownerDemo, 'lore', 'profiles', 'project.json'), `${JSON.stringify({ schema: 1, profiles: ['game@1.0.0'] }, null, 2)}\n`);
+  await mkdir(path.join(ownerDemo, '.lore', 'probe'), { recursive: true });
+  await writeFile(
+    path.join(ownerDemo, '.lore', 'probe', 'owner.json'),
+    JSON.stringify({
+      schema: 1,
+      at: new Date().toISOString(),
+      by: 'claude-e2e',
+      kind: { name: 'A game', evidence: ['lore/'] },
+      professionals: [
+        { id: 'level', title: 'Level designer', from: 'catalog', ref: 'designer/level@1.0.0', why: 'Levels are the content.', evidence: ['lore/'] },
+        { id: 'playtest', title: 'Playtest QA', from: 'catalog', ref: 'qa/playtest@1.0.0', why: 'It ships builds to players.', evidence: ['lore/'] },
+      ],
+      choices: {},
+    }),
+  );
+  const { createOwnerDesk } = await import(pathToFileURL(built).href);
+  const desk = createOwnerDesk();
+  ownerHud = await startHud({ repo: ownerDemo, port: 0, version: 'e2e', owner: desk });
+  await send('Page.navigate', { url: `${ownerHud.url}/?panel=staff&pair=${desk.mint()}` });
+  await until(`!!document.querySelector('.drawer.open .proposal-row[data-id=playtest] .choices')`, 'owner HUD proposal');
+  await until(`!document.querySelector('.drawer .banner-error') && [...document.querySelectorAll('.drawer .pill')].some((b) => b.textContent.startsWith('Approve all'))`, 'paired');
+  const actsOf = (id) => `(() => { const r = document.querySelector('.proposal-row[data-id=${id}]'); return r && { folded: r.classList.contains('is-folded'), stage: r.querySelector('.hire-stage')?.textContent, buttons: [...r.querySelectorAll('.row-acts button')].map((b) => (b.disabled ? '(' : '') + b.textContent + (b.disabled ? ')' : '')), why: [...r.querySelectorAll('.row-acts .act-why')].map((w) => w.textContent) }; })()`;
+  const typedFields = `document.querySelectorAll('.drawer input[placeholder^="type "], .drawer .confirm input').length`;
+  const clickRow = (id, act) => js(`document.querySelector('.proposal-row[data-id=${id}] [data-act=${act}]').click()`);
+  const hireIt = async (id) => {
+    await js(`[...document.querySelector('.proposal-row[data-id=${id}]').querySelectorAll('.choices .pill')].find((b) => b.textContent === 'Hire').click()`);
+    await until(`document.querySelector('.proposal-row[data-id=${id}]')?.classList.contains('is-folded') && !!document.querySelector('.proposal-row[data-id=${id}] .row-acts')`, `${id} hired`);
+  };
+  await hireIt('level');
+  const hiredLevel = await js(actsOf('level'));
+  check(
+    'Owner HUD: once hired, the row offers Approve for every unit it needs (the profile, itself, its base); Activate is greyed with its reason',
+    hiredLevel.folded && hiredLevel.stage === 'ready for your approval' && hiredLevel.buttons.join() === 'Approve 3 units,(Activate)' && hiredLevel.why.join() === 'approve first' && (await js(typedFields)) === 0,
+    JSON.stringify(hiredLevel),
+  );
+  await clickRow('level', 'approve');
+  await until(`(${actsOf('level')})?.buttons[0] === '(✓Approved)'`, 'level approved');
+  const approvedLevel = await js(actsOf('level'));
+  const ledgerFile = path.join(ownerDemo, 'lore', 'profiles', 'ledger.jsonl');
+  const approvals = () => readFile(ledgerFile, 'utf8').then((t) => t.trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.event === 'approve').map((e) => `${e.ref}:${e.via}`));
+  check(
+    'Owner HUD: one click approves the three, as the owner, in the HUD; Activate waits for the units another hire needs, and says which',
+    (await approvals()).sort().join() === 'designer/level@1.0.0:hud,designer@1.0.0:hud,game@1.0.0:hud' &&
+      approvedLevel.why.join() === '2 more units wait for your approval (qa/playtest@1.0.0, qa@1.0.0)',
+    JSON.stringify({ approvedLevel, approvals: await approvals() }),
+  );
+  await hireIt('playtest');
+  const hiredPlaytest = await js(actsOf('playtest'));
+  await clickRow('playtest', 'approve');
+  await until(`(${actsOf('playtest')})?.buttons.join() === '(✓Approved),Activate'`, 'playtest approved, activate ready');
+  const ready = { level: await js(actsOf('level')), playtest: await js(actsOf('playtest')) };
+  check(
+    'Owner HUD: the second hire approves only what is left (2 units); then Activate is pressable on both rows',
+    hiredPlaytest.buttons.join() === 'Approve 2 units,(Activate)' && ready.level.buttons.join() === '(✓Approved),Activate' && ready.playtest.why.length === 0,
+    JSON.stringify({ hiredPlaytest, ready }),
+  );
+  await clickRow('playtest', 'activate');
+  await until(`(${actsOf('playtest')})?.stage === 'active' && (${actsOf('level')})?.stage === 'active'`, 'activated');
+  const activated = { level: await js(actsOf('level')), playtest: await js(actsOf('playtest')), toast: await js(`[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent).find((t) => t.startsWith('Activated'))`) };
+  const lock = JSON.parse(await readFile(path.join(ownerDemo, 'lore', 'profiles', 'lock.json'), 'utf8'));
+  check(
+    'Owner HUD: Activate, one click, writes the lock; both rows say active and offer nothing more; no field asked for typing',
+    activated.level.buttons.length === 0 && activated.playtest.buttons.length === 0 && activated.toast === 'Activated: Playtest QA is at work.' && lock.hired.join() === 'game@1.0.0' && (await js(typedFields)) === 0,
+    JSON.stringify({ activated, hired: lock.hired }),
+  );
 } catch (err) {
   check('run', false, err.message);
 } finally {
@@ -411,8 +485,9 @@ try {
   ws.close();
   chrome.kill();
   await hud.close();
+  await ownerHud?.close();
   await wait(300);
-  await Promise.all([demo, profile].map((d) => rm(d, { recursive: true, force: true }).catch(() => {})));
+  await Promise.all([demo, ownerDemo, profile].map((d) => rm(d, { recursive: true, force: true }).catch(() => {})));
   clearTimeout(deadline);
 }
 process.exit(results.every(Boolean) && errors.length === 0 ? 0 : 1);

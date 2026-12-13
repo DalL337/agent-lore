@@ -194,6 +194,12 @@ From the 2026-12-09 list:
 - **One request for several units:** the HUD lists every unit waiting
   for approval on one page, each with its own typed id, and one button
   approves the ones filled in. D1's typed id per unit stays.
+
+  > **Erratum (2026-12-12, owner ruling):** in the owner HUD the typed id
+  > is gone: one click approves the units listed at the digests shown,
+  > all or none, and each hired professional's row has its own Approve
+  > and Activate. The terminal keeps the typed id. See
+  > docs/plans/profile-system.md, addendum of 2026-12-12.
 - **Already done in 0.4.0:** the unit page in the HUD lists every recorded
   review.
 

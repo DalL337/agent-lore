@@ -5,7 +5,7 @@
 // shows. The owner may work in chat and never run a command, so each next step
 // is something to ask an agent for; a command only follows, as what it runs.
 
-import type { HireUnits, Proposal, ProposalChoice, ProposedProfessional, StaffUnit } from './types.ts';
+import type { HireUnits, Proposal, ProposalChoice, ProposedProfessional, StaffUnit, StaffView } from './types.ts';
 
 /** The applied record's key for the profile's card: a colon, so no professional's id can take it. */
 export const PROFILE_CARD = ':profile';
@@ -230,7 +230,7 @@ function unitStage(u: StaffUnit, catalog: boolean): HireStage {
 export interface StageContext {
   units?: HireUnits | null;
   board?: BoardLike | null;
-  /** The refs the Units section lists, where the owner approves: a unit outside it can't be approved there yet. */
+  /** The refs project.json's hires resolve to (StaffView.units): what an activation puts to work. */
   listed?: string[];
 }
 
@@ -247,12 +247,9 @@ export function hireStage(p: Proposal, id: string, ctx: StageContext = {}): Hire
   // A unit carries it: a draft here, or a catalog professional on a profile's staff. Its own state decides.
   if (carried?.unit && (!catalog || carried.onProfile)) {
     const s = unitStage(carried.unit, catalog);
-    // Ready, but no hired profile staffs it yet, so the owner HUD has no Approve for it: say what comes first.
-    if (s.stage === 'ready' && ctx.listed && !ctx.listed.includes(carried.unit.ref)) {
-      return { ...s, label: `${catalog ? 'ready' : 'drafted and reviewed'} · you approve it once this repository's profile is hired`, tone: 'agent' };
-    }
     if (catalog || carried.onProfile || s.stage === 'active') return s;
-    return { ...s, label: `${s.label} · not on this repository's profile yet`, tone: s.tone === 'you' ? 'you' : 'agent' };
+    // Drafted, but no profile staffs it yet: an agent puts it on the profile before it can be approved with it.
+    return { ...s, label: `${s.label} · not on this repository's profile yet`, tone: 'agent' };
   }
   if (hiresWithoutCards(p).some((y) => y.id === id)) return { stage: 'card', label: 'waiting for its card', tone: 'agent' };
   const cards = p.applied?.cards ?? {};
@@ -289,8 +286,8 @@ export interface HiringSummary {
 /**
  * The hires at a glance: how many, how many at work, and the one next step.
  * Null without a hire. `ready`: every unit the Staff view lists as ready for
- * the owner's approval (StaffView.units); a hire's own unit counts with them
- * where the Units section lists it.
+ * the owner's approval (StaffView.units); what the hires' rows can approve
+ * counts with them.
  */
 export function hiringSummary(p: Proposal, ctx: StageContext & { activation?: 'none' | 'current' | 'blocked' | 'ready'; ready?: string[] } = {}): HiringSummary | null {
   const list = hires(p);
@@ -298,19 +295,13 @@ export function hiringSummary(p: Proposal, ctx: StageContext & { activation?: 'n
   const stages = list.map((x) => hireStage(p, x.id, ctx)!);
   const count = (...s: Stage[]) => stages.filter((x) => s.includes(x.stage)).length;
   const profile = ctx.units?.profile ?? null;
-  const ps = profile ? unitStage(profile, false).stage : null;
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const base = { hired: list.length, active: count('active') };
 
-  // The owner's step: approve what's ready, else activate.
-  // Only what the owner HUD can show for approval: with `listed`, the units the Units section lists.
+  // The owner's step: approve what's ready (on each hire's row, or under Units), else activate.
   const ready = new Set(ctx.ready ?? []);
-  const approvable = (u: StaffUnit | undefined) => u?.state === 'ready' && (!ctx.listed || ctx.listed.includes(u.ref));
-  for (const x of list) {
-    const u = ctx.units?.hires[x.id]?.unit;
-    if (approvable(u)) ready.add(u!.ref);
-  }
-  if (approvable(profile ?? undefined)) ready.add(profile!.ref);
+  const needs = list.flatMap((x) => ctx.units?.hires[x.id]?.needs ?? []);
+  for (const u of needs) if (u.state === 'ready') ready.add(u.ref);
   const owner = ready.size
     ? { text: `you approve ${plural(ready.size, 'unit')}, in the owner HUD`, command: 'lore hud --owner' }
     : ctx.activation === 'ready'
@@ -321,17 +312,110 @@ export function hiringSummary(p: Proposal, ctx: StageContext & { activation?: 'n
   const agent = ((): { next: string; command?: string } | null => {
     const missing = count('card');
     if (missing) return { next: `ask your agent to apply the choices (${plural(missing, 'hire')} without a card)`, command: 'lore probe apply' };
-    if (!profile) return { next: "an agent drafts this repository's profile (ask your agent)" };
-    const undrafted = count('gone', 'add', 'draft', 'drafting', 'stalled', 'profile');
-    if (undrafted) return { next: `an agent drafts ${plural(undrafted, 'professional')} and puts ${undrafted === 1 ? 'it' : 'them'} on the profile's staff (ask your agent)` };
-    if (!profile.hired) return { next: "an agent hires this repository's profile (ask your agent)", command: `lore profile hire ${profile.id}` };
-    const reviews = count('review', 'changes', 'errors') + (ps === 'review' || ps === 'changes' || ps === 'errors' ? 1 : 0);
+    // Not yet on a profile's staff: drafted or not, an agent's work comes first.
+    const off = list.filter((x, i) => stages[i].stage !== 'active' && !ctx.units?.hires[x.id]?.onProfile).length;
+    if (off && !profile) return { next: "an agent drafts this repository's profile (ask your agent)" };
+    if (off) return { next: `an agent drafts ${plural(off, 'professional')} and puts ${off === 1 ? 'it' : 'them'} on the profile's staff (ask your agent)` };
+    const reviews = new Set(needs.filter((u) => u.state === 'waiting' && /independent review|asked for changes|has errors|validate/.test(u.why ?? '')).map((u) => u.ref)).size;
     if (reviews) return { next: `an independent review of ${plural(reviews, 'draft')}: another agent session, or you (ask your agent)` };
+    if (profile && !profile.hired && needs.some((u) => u.ref === profile.ref)) {
+      return { next: "an agent hires this repository's profile (ask your agent)", command: `lore profile hire ${profile.id}` };
+    }
     return null;
   })();
 
   if (agent) return { ...base, ...agent, tone: 'agent', ...(owner ? { also: owner } : {}) };
   if (owner) return { ...base, next: owner.text, tone: 'you', command: owner.command };
-  if (base.active === base.hired && (!profile || ps === 'active')) return { ...base, next: 'nothing: every hire is at work', tone: 'done' };
+  if (base.active === base.hired) return { ...base, next: 'nothing: every hire is at work', tone: 'done' };
   return { ...base, next: 'see Activation and Units, below', tone: 'wait' };
+}
+
+// ── The owner's acts on a hire's row ────────────────────────────────
+//
+// Approve, then Activate, on the hired professional's row (owner ruling,
+// 2026-12-12). Each is one click in the owner HUD's paired tab; until it can
+// be pressed it is greyed, with its reason as visible text. Approve covers
+// every unit the hire needs (HireUnits needs) at the digests shown.
+
+export interface RowAct {
+  enabled: boolean;
+  /** Why it can't be pressed yet, shown beside it. */
+  reason?: string;
+}
+
+export interface RowActs {
+  /** At work: the row says so and offers nothing. */
+  active: boolean;
+  /** `done`: every unit it needs is approved. `units`: what one click approves, at the digests shown. */
+  approve: RowAct & { done: boolean; units: { ref: string; digest: string }[] };
+  /** `key`: the plan the page showed; `loosens`: what it lets go of, confirmed by a second click. */
+  activate: RowAct & { key?: string; loosens: string[] };
+}
+
+/** Why a unit a hire needs holds its Approve, in a few words. */
+function holdsApproval(u: StaffUnit): string {
+  const why = u.why ?? '';
+  if (u.state === 'suspended') return `${u.ref} is suspended`;
+  if (/independent review/.test(why)) return `${u.ref} waits for an independent review`;
+  if (/asked for changes/.test(why)) return `${u.ref}'s review asked for changes`;
+  if (/has errors|validate/.test(why)) return `${u.ref} has errors to fix`;
+  return `${u.ref} waits: ${why.replace(/^it /, '') || u.state}`;
+}
+
+/** Why Approve waits while no profile staffs the hire yet, from its stage. */
+const APPROVE_WAITS: Partial<Record<Stage, string>> = {
+  card: 'waiting for an agent to apply the choices',
+  gone: 'its card was removed: ask your agent',
+  profile: "waiting for an agent to draft this repository's profile",
+  add: "waiting for an agent to add it to this repository's profile",
+  draft: 'waiting for an agent to draft it',
+  drafting: 'waiting for an agent to draft it',
+  stalled: 'waiting for an agent to draft it',
+};
+
+/**
+ * What a hire's row offers: Approve and Activate, each pressable or not, and
+ * why. Null for a professional not hired. Approve needs every unit the hire
+ * needs to be ready or approved; Activate needs them approved, in what
+ * project.json hires, and an activation the page can show. Outside the
+ * owner HUD's paired tab, nothing is pressable, and the reason says where.
+ */
+export function rowActs(
+  p: Proposal,
+  id: string,
+  ctx: StageContext & { activation?: StaffView['activation']; owner?: { desk: boolean; paired: boolean } } = {},
+): RowActs | null {
+  const stage = hireStage(p, id, ctx);
+  if (!stage) return null;
+  const off = (reason?: string): RowAct => ({ enabled: false, ...(reason ? { reason } : {}) });
+  if (stage.stage === 'active') return { active: true, approve: { ...off(), done: true, units: [] }, activate: { ...off(), loosens: [] } };
+  const owner = ctx.owner ?? { desk: false, paired: false };
+  const where = !owner.desk ? 'in the owner HUD' : !owner.paired ? "in the owner HUD's paired tab" : null;
+  const carried = ctx.units?.hires[id];
+  const needs = carried?.needs ?? [];
+  const settledUnit = (u: StaffUnit) => u.state === 'approved' || u.state === 'active';
+
+  let approve: RowActs['approve'];
+  const holding = needs.find((u) => u.state !== 'ready' && !settledUnit(u));
+  const pending = needs.filter((u) => u.state === 'ready');
+  if (!needs.length) {
+    const drafted = carried?.unit && !carried.onProfile && p.professionals.find((x) => x.id === id)?.from !== 'catalog';
+    const reason = drafted ? "waiting for an agent to put it on the profile's staff" : (APPROVE_WAITS[stage.stage] ?? stage.label);
+    approve = { ...off(reason), done: false, units: [] };
+  } else if (holding) approve = { ...off(holdsApproval(holding)), done: false, units: [] };
+  else if (!pending.length) approve = { ...off(), done: true, units: [] };
+  else approve = { enabled: !where, ...(where ? { reason: where } : {}), done: false, units: pending.map((u) => ({ ref: u.ref, digest: u.digest })) };
+
+  let activate: RowActs['activate'];
+  const a = ctx.activation;
+  if (!approve.done) activate = { ...off('approve first'), loosens: [] };
+  else if (ctx.listed && !needs.every((u) => ctx.listed!.includes(u.ref))) activate = { ...off("an agent hires this repository's profile first"), loosens: [] };
+  else if (a?.state === 'ready') activate = { enabled: !where, ...(where ? { reason: where } : {}), key: a.plan.key, loosens: a.plan.loosens };
+  else if (a?.state === 'blocked' && a.waiting?.unapproved.length) {
+    const n = a.waiting.unapproved.length;
+    activate = { ...off(`${n} more unit${n === 1 ? '' : 's'} ${n === 1 ? 'waits' : 'wait'} for your approval (${a.waiting.unapproved.join(', ')})`), loosens: [] };
+  } else if (a?.state === 'blocked') activate = { ...off(a.waiting?.suspended.length ? 'a unit it needs is suspended: see Activation' : 'not yet: see Activation'), loosens: [] };
+  else if (a?.state === 'none') activate = { ...off("an agent hires this repository's profile first"), loosens: [] };
+  else activate = { ...off('see Activation'), loosens: [] };
+  return { active: false, approve, activate };
 }

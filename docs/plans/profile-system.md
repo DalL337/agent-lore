@@ -1103,6 +1103,36 @@ work is fewer steps to make the same decisions, not fewer decisions.
 >   its history intact, and `lore check` found the agents' files
 >   current.
 
+> **Addendum (2026-12-12, owner ruling: one click in the owner HUD).**
+> Supersedes slice 7's "the same words as the terminal" for the HUD
+> only. After approving five units and activating a staff on a real
+> repository, the owner found the typed words a friction point that no
+> longer made sense: "it should just be a button that appears after
+> hiring". The ruling:
+>
+> - **Approve and activate are one click each** in the owner HUD's paired
+>   tab. The typed id, `activate` and `loosen` are gone from the HUD.
+>   The terminal keeps them (D1's terminal half is unchanged).
+> - **Letting go of requirements takes a second click** that names them
+>   ("Confirm: this removes or weakens N requirements: …"). The server
+>   refuses such an activation unless the request carries `loosen` as the
+>   JSON value `true`; lifecycle.ts's gate answers its `loosen` question
+>   only then.
+> - **The buttons sit on the hired professional's row**: Approve, then
+>   Activate, each greyed with its reason as text until it can be pressed.
+>   Approve covers every unit the hire needs (the profile that staffs it,
+>   the professional at the version the profile names, its bases) in one
+>   act, at the digests the page showed: all or none.
+>
+> What the typed words were not: the boundary. That is still the pairing
+> (only a HUD started at the owner's terminal, only from the tab its
+> one-time pass paired), the origin and loopback checks, the digests the
+> page showed, and the plan key. Each keeps its test, and a test now
+> refuses each of: no session, a guessed session, another site with the
+> session, a changed digest anywhere in a click, a unit not yet
+> approvable in a click, and an activation that loosens without `loosen:
+> true`. Built on branch `fix/hud-staff-choice-feedback`.
+
 ## Brief acceptance criteria → where they're shown
 
 | Brief §12 criterion | Slice / test |

@@ -216,10 +216,10 @@ function staffApi(config: HudConfig, packageDir: string | null): StaffApi {
     choose: (id, choice) => chooseInHud(config.dataDir, id, choice),
     unit: (ref) => unitDetail(load(), ref),
     tasks: (card) => taskViews(tasksDirOf(config), profilesRootOf(config), card),
-    approve: (ref, digest, typed) => approveInHud({ set: load(), suiteDir }, ref, digest, typed),
-    async activate(key, answers) {
+    approve: (units) => approveInHud({ set: load(), suiteDir }, units),
+    async activate(key, loosen) {
       const set = load();
-      const outcome = await activateInHud({ set, suiteDir }, key, answers);
+      const outcome = await activateInHud({ set, suiteDir }, key, loosen);
       if (!outcome.regenerate || !suiteDir) return outcome;
       try {
         const planned = planInit({ cwd: set.root, suiteDir, packageDir: packageDir!, sync: true });

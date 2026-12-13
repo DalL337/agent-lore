@@ -42,6 +42,8 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, own
 export interface ActOutcome {
   ok: boolean;
   lines: string[];
+  /** An approval: the refs it recorded. */
+  approved?: string[];
 }
 
 export const api = {
@@ -62,8 +64,10 @@ export const api = {
   tasks: (card: string) => call<TaskView[]>('GET', `/tasks?card=${encodeURIComponent(card)}`),
   owner: () => call<{ desk: boolean; paired: boolean }>('GET', '/owner', undefined, true),
   pair: (pass: string) => call<{ session: string }>('POST', '/owner/pair', { pass }),
-  approve: (ref: string, digest: string, typed: string) => call<ActOutcome>('POST', '/staff/approve', { ref, digest, typed }, true),
-  activate: (key: string, answers: Record<string, string>) => call<ActOutcome>('POST', '/staff/activate', { key, answers }, true),
+  /** One click: these units at the digests the page showed, all or none. */
+  approve: (units: { ref: string; digest: string }[]) => call<ActOutcome>('POST', '/staff/approve', { units }, true),
+  /** One click: the plan the page showed; `loosen` only from the second click that names what it lets go of. */
+  activate: (key: string, loosen = false) => call<ActOutcome>('POST', '/staff/activate', { key, loosen }, true),
   choose: (id: string, choice: ProposalChoice) => call<ActOutcome>('POST', '/probe/choose', { id, choice }),
   decline: (id: string, note: string) => call<ActOutcome>('POST', '/staff/decline', { id, note: note || null }, true),
 };
