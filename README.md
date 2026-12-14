@@ -370,6 +370,10 @@ Windows, a `.command` file on macOS, a `.desktop` file on Linux. A
 double-click opens a terminal running the owner HUD. `lore shortcut`
 makes or removes one later, and `lore uninstall` removes it.
 
+In VS Code, the **LORE Board** extension puts a Board button on the status
+bar that opens the owner HUD in a VS Code terminal with one click. It
+lives in [`vscode/`](vscode/README.md), with how to install and update it.
+
 ## Working from chat
 
 *Added 2026-12-11, in 0.5.0.* You can run LORE's commands yourself, or

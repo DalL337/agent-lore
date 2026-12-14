@@ -1,0 +1,55 @@
+{
+  "name": "lore-board",
+  "displayName": "LORE Board",
+  "description": "A status-bar button that opens this repository's LORE HUD as the owner HUD (node .lore/lore.mjs hud --owner) in a VS Code terminal, so it can approve and activate staff.",
+  "version": "0.4.0",
+  "publisher": "dall337",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  },
+  "activationEvents": [
+    "workspaceContains:.lore/lore.mjs"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "loreBoard.open",
+        "title": "Open the owner HUD",
+        "category": "LORE Board",
+        "icon": "$(project)"
+      },
+      {
+        "command": "loreBoard.stop",
+        "title": "Stop the HUD",
+        "category": "LORE Board"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "loreBoard.open",
+          "when": "loreBoard.available"
+        },
+        {
+          "command": "loreBoard.stop",
+          "when": "loreBoard.available"
+        }
+      ]
+    }
+  }
+}
