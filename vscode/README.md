@@ -2,7 +2,8 @@
 
 A button on VS Code's status bar that opens your repository's LORE HUD as
 the **owner HUD**: the full HUD, where you can approve and activate staff.
-It does what `lore hud --owner` does in your own terminal, from one click.
+It does what `node .lore/lore.mjs hud --owner` does in your own terminal,
+from one click.
 
 ## What you need
 
