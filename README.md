@@ -62,11 +62,11 @@ To refresh, run `npx @dall337/lore@latest update`. `lore uninstall` takes
 LORE out again and leaves the repository as it was: your adapted `lore/`
 and the board stay unless you add `--all`, and journals always stay.
 
-The rest of this page writes LORE's commands as `lore …`, which works
-once you install it (`npm i -g @dall337/lore`). Without that, put
-`npx @dall337/lore@latest` in its place. In a repository where `init`
-ran, agents and hooks use `node .lore/lore.mjs …`, the copy `init`
-installed.
+In a repository where `init` ran, LORE's commands run as
+`node .lore/lore.mjs …`, the copy `init` installed; agents and hooks use
+it too. The rest of this page shortens that to `lore …`, which also works
+as written once you install LORE globally (`npm i -g @dall337/lore`).
+Outside such a repository, put `npx @dall337/lore@latest` in its place.
 
 To try only the HUD, without installing anything:
 
@@ -322,8 +322,8 @@ ledger that shows edits.
   digest, then activate the staff, which writes `lore/profiles/lock.json`.
   Agents can't do either: LORE asks you to type a confirmation at a real
   terminal, and agents' shells have none; the owner HUD's paired tab
-  takes one click instead. Run `lore profile approve` and
-  `lore profile activate` in your terminal, or use the
+  takes one click instead. Run `node .lore/lore.mjs profile approve` and
+  `node .lore/lore.mjs profile activate` in your terminal, or use the
   [owner HUD](#the-owner-hud). A unit written or adapted in your
   repository needs an independent review first, by another agent session
   or harness, or by you.
@@ -348,11 +348,13 @@ ledger that shows edits.
 The HUD's *Staff* panel shows every unit with its reviews, requirements
 and role document, and what activating would change, requirement by
 requirement. To approve and activate there, run this in your own
-terminal:
+terminal, in the repository:
 
 ```sh
-lore hud --owner
+node .lore/lore.mjs hud --owner
 ```
+
+With a global install, `lore hud --owner` does the same.
 
 It takes over from the background HUD and opens a browser tab through a
 one-time link. That tab can approve and activate until you press Ctrl+C,
@@ -389,7 +391,8 @@ every session brief tells the agent:
 Either way, the decisions about what your agents must follow stay yours.
 Approving and activating come to you as requests: the agent asks with
 `--ask`, which decides nothing, and tells you a request is waiting. Open
-the owner HUD (the shortcut, or `lore hud --owner`) and approve,
+the owner HUD (the shortcut, VS Code's Board button, or
+`node .lore/lore.mjs hud --owner`) and approve,
 activate, or decline with a note. With `--wait`, the agent waits up to
 ten minutes for your answer; the session brief tells it about answers
 that come later. A request goes stale when what it names changes.
